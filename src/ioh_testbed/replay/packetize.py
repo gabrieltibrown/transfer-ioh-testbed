@@ -95,3 +95,36 @@ def resample_numeric_zoh(
     grid = t[0] + np.arange(steps + 1) * period
     idx = np.searchsorted(t, grid, side="right") - 1
     return grid, v[idx]
+
+
+def group_readings(streams: dict[str, tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    """Readings of an intermittent measurement whose components are stored as
+    held numerics (VitalDB writes NIBP SBP/DBP/MAP every 2 s with no
+    measurement time). Components are joined on their row times (rows missing
+    any component drop out); a reading starts where the joint value differs
+    from the previous row and is timed at that first appearance. Two identical
+    consecutive readings merge into one."""
+    labels = list(streams)
+    if not labels:
+        return np.empty(0), {}
+    common = None
+    for t, _ in streams.values():
+        common = np.asarray(t, dtype=float) if common is None else np.intersect1d(common, t)
+    common = np.unique(common)
+    cols = {}
+    for k, (t, v) in streams.items():
+        t, v = np.asarray(t, dtype=float), np.asarray(v, dtype=float)
+        # last row wins for duplicate times
+        order = np.argsort(t, kind="stable")
+        t, v = t[order], v[order]
+        idx = np.searchsorted(t, common, side="right") - 1
+        cols[k] = v[idx]
+    ok = np.all([np.isfinite(c) for c in cols.values()], axis=0) if common.size else np.empty(0, bool)
+    common = common[ok]
+    cols = {k: c[ok] for k, c in cols.items()}
+    if common.size == 0:
+        return common, cols
+    vals = np.stack([cols[k] for k in labels], axis=1)
+    new = np.ones(common.size, dtype=bool)
+    new[1:] = np.any(vals[1:] != vals[:-1], axis=1)
+    return common[new], {k: c[new] for k, c in cols.items()}

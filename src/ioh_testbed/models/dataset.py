@@ -44,6 +44,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ioh_testbed.replay.packetize import group_readings
 from ioh_testbed.replay.reader import read_vitaldb_case
 
 API = "https://api.vitaldb.net"
@@ -100,12 +101,11 @@ def dedup_readings(t: np.ndarray, sbp: np.ndarray, dbp: np.ndarray, mbp: np.ndar
 
 
 def align_nibp(streams: dict[str, tuple[np.ndarray, np.ndarray]]) -> pd.DataFrame:
-    """Join the three NIBP numerics on their row times. Solar8000 writes them
-    in the same block, so times match; rows missing any component drop out."""
-    frames = [pd.DataFrame({"t": t, k: v}).drop_duplicates("t", keep="last").set_index("t")
-              for k, (t, v) in streams.items()]
-    df = pd.concat(frames, axis=1, join="inner").reset_index()
-    return dedup_readings(df["t"].to_numpy(), df["sbp"].to_numpy(), df["dbp"].to_numpy(), df["map"].to_numpy())
+    """Readings from the three held NIBP numerics, by the same rule replay uses
+    (``replay.packetize.group_readings``), so training and replay agree."""
+    t, cols = group_readings(streams)
+    return pd.DataFrame({"t": t, "sbp": cols.get("sbp", np.empty(0)), "dbp": cols.get("dbp", np.empty(0)),
+                         "map": cols.get("map", np.empty(0))})
 
 
 def subject_split(subjects: dict[int, int], seed: int, fractions=(0.6, 0.2, 0.2)) -> dict[str, list[int]]:
@@ -305,6 +305,44 @@ def write_split(index: dict, path: Path, seed: int) -> dict:
     return split
 
 
+def write_replay_manifest(index: dict, split: dict, samples: Path, n: int, data_dir: Path, path: Path) -> dict:
+    """Pick ``n`` test-split cases for live replay and fetch their Parquet into
+    ``data_dir``: at least an hour long, intubated within 20 min (the replay
+    window starts at the recording start), most 5-min positives first, so the
+    first replay windows contain events. Same shape as the sprint 01-02
+    manifest, so ``ioh-replay --manifest`` reads it."""
+    from ioh_testbed.replay.fetch_vitaldb import fetch_case, inspect_case
+
+    s = pd.read_parquet(samples)
+    s = s[s["caseid"].isin(split["test"]) & s["valid"]]
+    g = s.groupby("caseid").agg(t_int=("t_intubation", "first"), pos=("y_300", lambda y: int((y == 1).sum())))
+    dur = {c["caseid"]: c["duration_s"] for c in index["cases"]}
+    g["dur"] = [dur[c] for c in g.index]
+    g = g[(g["dur"] >= 3600) & (g["t_int"] < 1200)].sort_values(["pos", "dur"], ascending=False).head(n)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    cases = []
+    for caseid in g.index:
+        f = fetch_case(int(caseid), data_dir)
+        raw = f.read_bytes()
+        info = inspect_case(f)
+        cases.append({"caseid": int(caseid), "file": f.name, "bytes": len(raw),
+                      "sha256": hashlib.sha256(raw).hexdigest(),
+                      **{k: v for k, v in info.items() if not k.startswith("has_")},
+                      "t_intubation_s": round(float(g.loc[caseid, "t_int"]), 1),
+                      "positives_h300": int(g.loc[caseid, "pos"])})
+        print(f"  replay case {caseid}: {len(raw) / 1e6:.1f} MB", file=sys.stderr)
+    manifest = {
+        "source": "VitalDB open dataset (Lee et al. 2022)",
+        "api": API,
+        "fetched_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "selection": "level-A test-split cases, >= 1 h, intubated within 20 min, most 5-min positives first",
+        "split_sha256": hashlib.sha256(json.dumps(split, sort_keys=True).encode()).hexdigest(),
+        "cases": cases,
+    }
+    path.write_text(json.dumps(manifest, indent=1) + "\n")
+    return manifest
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ioh-dataset", description=__doc__.split("\n\n")[0])
     ap.add_argument("--n-cases", type=int, default=800)
@@ -313,7 +351,16 @@ def main(argv=None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--split-only", action="store_true", help="rebuild index and split from the cases on disk")
+    ap.add_argument("--replay-manifest", type=int, default=0, metavar="N",
+                    help="only pick N test cases for live replay, fetch them and write the replay manifest")
+    ap.add_argument("--replay-dir", type=Path, default=Path("data/vitaldb"))
+    ap.add_argument("--replay-path", type=Path, default=Path("src/ioh_testbed/replay/manifest_level_a.json"))
     args = ap.parse_args(argv)
+    if args.replay_manifest:
+        index = json.loads((args.out / "index.json").read_text())
+        write_replay_manifest(index, json.loads(args.split.read_text()), args.out / "samples.parquet",
+                              args.replay_manifest, args.replay_dir, args.replay_path)
+        return 0
     index = write_index(args.out, seed=args.seed) if args.split_only else build(args.out, args.n_cases, args.seed, args.workers)
     split = write_split(index, args.split, args.seed)
     print(json.dumps(split["counts"]), file=sys.stderr)

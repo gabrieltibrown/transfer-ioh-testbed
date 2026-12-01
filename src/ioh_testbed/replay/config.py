@@ -23,6 +23,15 @@ MAX_ECG_WAVES = 3
 MAX_NON_ECG_WAVES = 8
 WAVE_RATES_HZ = (500.0, 250.0, 125.0, 62.5)
 
+# How a numeric is emitted. "held": zero-order hold onto a regular grid at
+# target_hz (T4). "observed": at the source's own observation times, no
+# resampling. "reading": an intermittent measurement such as NIBP, emitted
+# once when a new reading appears; all "reading" tracks of a profile form one
+# group whose readings are the changes of their joint value (see
+# packetize.group_readings). For the last two, target_hz is the nominal rate
+# used only for expected-record counts.
+EMIT_MODES = ("held", "observed", "reading")
+
 
 @dataclass(frozen=True)
 class TrackSpec:
@@ -32,8 +41,13 @@ class TrackSpec:
     label: str  # DWC-style label emitted, e.g. "ART"
     kind: str  # WAVE or NUMERIC
     target_hz: float  # wave sample rate, or numeric update rate, as emitted
+    emit: str = "held"  # numerics only, see EMIT_MODES
 
     def __post_init__(self) -> None:
+        if self.emit not in EMIT_MODES:
+            raise ValueError(f"{self.label}: emit must be one of {EMIT_MODES}, got {self.emit!r}")
+        if self.kind == WAVE and self.emit != "held":
+            raise ValueError(f"{self.label}: emit applies to numerics only")
         if self.kind not in (WAVE, NUMERIC):
             raise ValueError(f"{self.label}: kind must be {WAVE!r} or {NUMERIC!r}, got {self.kind!r}")
         if self.target_hz <= 0:

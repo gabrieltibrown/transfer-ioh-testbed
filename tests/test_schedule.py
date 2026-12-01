@@ -159,3 +159,51 @@ def test_start_at_rebases_every_stream_from_the_offset(tmp_path, vitaldb_case_fa
     while by["HR"].advance():
         hr.append(by["HR"].current)
     assert len(hr) == 30 and hr[0].t_rel == 0.0 and hr[0].payload == 60 + 15  # observation at 1030 is index 15
+
+
+def _drain(e):
+    out = []
+    while e.advance():
+        out.append((e.current.t_rel, e.current.payload))
+    return out
+
+
+def test_observed_numerics_keep_source_times(tmp_path, vitaldb_case_factory):
+    vitaldb_case_factory("1.parquet", waves={"SNUADC/ART": {**ART, "blocks": blocks(1000.0, 500, 40)}},
+                         numerics={"Solar8000/HR": {"unit": "/min", "points": [(1000.0, 80), (1002.0, 81), (1007.5, 82)]}})
+    wl = small_workload(tmp_path, tracks=[
+        {"source": "SNUADC/ART", "label": "ART", "kind": "wave", "target_hz": 125},
+        {"source": "Solar8000/HR", "label": "HR", "kind": "numeric", "target_hz": 0.5, "emit": "observed"}])
+    case = build_schedule(RunConfig(wl, scenario(10000)), VitalDBSource(tmp_path),
+                          [{"caseid": 1, "duration_s": 40}], 1).cases[0]
+    hr = next(e for e in case.emitters if e.label == "HR")
+    assert _drain(hr) == [(0.0, 80.0), (2.0, 81.0), (7.5, 82.0)]
+
+
+def test_reading_group_emits_each_reading_once(tmp_path, vitaldb_case_factory):
+    # NIBP held every 2 s: readings at 1004 (120/70/85) and 1010 (100/60/75); SBP repeats at 1014
+    # with a new DBP, which is still a new reading.
+    held = lambda vals: [(1000.0 + 2 * i, v) for i, v in enumerate(vals)]  # noqa: E731
+    sbp = [None, None, 120, 120, 120, 100, 100, 100, 100]
+    dbp = [None, None, 70, 70, 70, 60, 60, 55, 55]
+    mbp = [None, None, 85, 85, 85, 75, 75, 70, 70]
+    vitaldb_case_factory("1.parquet", waves={"SNUADC/ART": {**ART, "blocks": blocks(1000.0, 500, 40)}},
+                         numerics={f"Solar8000/NIBP_{k}": {"unit": "mmHg", "points": [p for p in held(v) if p[1] is not None]}
+                                   for k, v in (("SBP", sbp), ("DBP", dbp), ("MBP", mbp))})
+    tracks = [{"source": "SNUADC/ART", "label": "ART", "kind": "wave", "target_hz": 125}] + [
+        {"source": f"Solar8000/NIBP_{k}", "label": f"NIBP_{k}", "kind": "numeric", "target_hz": 0.0067,
+         "emit": "reading"} for k in ("SBP", "DBP", "MBP")]
+    case = build_schedule(RunConfig(small_workload(tmp_path, tracks=tracks), scenario(10000)), VitalDBSource(tmp_path),
+                          [{"caseid": 1, "duration_s": 40}], 1).cases[0]
+    by = {e.label: _drain(e) for e in case.emitters if e.label.startswith("NIBP")}
+    assert by["NIBP_SBP"] == [(4.0, 120.0), (10.0, 100.0), (14.0, 100.0)]
+    assert by["NIBP_DBP"] == [(4.0, 70.0), (10.0, 60.0), (14.0, 55.0)]
+    assert [t for t, _ in by["NIBP_MBP"]] == [4.0, 10.0, 14.0]
+
+
+def test_emit_mode_is_validated():
+    from ioh_testbed.replay.config import TrackSpec
+    with pytest.raises(ValueError):
+        TrackSpec("a", "A", "numeric", 1.0, emit="sometimes")
+    with pytest.raises(ValueError):
+        TrackSpec("a", "A", "wave", 125.0, emit="observed")

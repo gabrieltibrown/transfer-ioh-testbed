@@ -13,12 +13,13 @@ would be well over a gigabyte at either cadence.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
 from .config import NUMERIC, WAVE, RunConfig
-from .packetize import packetize_wave, resample_numeric_zoh
+from .packetize import group_readings, packetize_wave, resample_numeric_zoh
 from .reader import SampleStream, Source
 
 
@@ -166,7 +167,15 @@ def build_schedule(
                     if p.t0 >= origin and p.t0 + span - origin < window  # samples from the origin on
                 )
                 emitters.append(StreamEmitter(case_id, t.label, WAVE, s.unit, s, items))
-            elif t.kind == NUMERIC and t.source in data.numerics:
+            elif t.kind == NUMERIC and t.emit == "observed" and t.source in data.numerics:
+                ns = data.numerics[t.source]
+                items = (
+                    Emission(tt - origin, float(v))
+                    for tt, v in zip(ns.t.tolist(), ns.values.tolist())
+                    if 0.0 <= tt - origin < window and math.isfinite(v)
+                )
+                emitters.append(StreamEmitter(case_id, t.label, NUMERIC, ns.unit, None, items))
+            elif t.kind == NUMERIC and t.emit == "held" and t.source in data.numerics:
                 ns = data.numerics[t.source]
                 grid, vals = resample_numeric_zoh(ns, t.target_hz, t_end=origin + window)
                 items = (
@@ -175,5 +184,16 @@ def build_schedule(
                     if 0.0 <= g - origin < window
                 )
                 emitters.append(StreamEmitter(case_id, t.label, NUMERIC, ns.unit, None, items))
+        group = [t for t in profile.tracks if t.kind == NUMERIC and t.emit == "reading" and t.source in data.numerics]
+        if group:
+            rt, rv = group_readings({t.label: (data.numerics[t.source].t, data.numerics[t.source].values)
+                                     for t in group})
+            for t in group:
+                items = (
+                    Emission(tt - origin, float(v))
+                    for tt, v in zip(rt.tolist(), rv[t.label].tolist())
+                    if 0.0 <= tt - origin < window
+                )
+                emitters.append(StreamEmitter(case_id, t.label, NUMERIC, data.numerics[t.source].unit, None, items))
         plans.append(CasePlan(case_id, profile.name, origin, emitters, data.missing, data.late_start))
     return Schedule(plans, window, float(cfg.workload.speed), packet_ms)
