@@ -42,7 +42,7 @@ public class InferenceAsyncFunction extends RichAsyncFunction<FeatureVector, Pre
 
     @Override
     public void open(OpenContext openContext) {
-        client = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(timeoutMs)).build();
+        client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofMillis(timeoutMs)).build();
         mapper = new ObjectMapper();
         inFlight = new ConcurrentHashMap<>();
     }

@@ -91,6 +91,11 @@ def clean_series(label: str, t: np.ndarray, v: np.ndarray) -> tuple[np.ndarray, 
 
 
 def cuff_features(r: Readings, t: np.ndarray) -> dict[str, np.ndarray]:
+    if r.t.size == 0:  # no reading yet: every cuff input missing
+        empty = Readings(np.array([np.inf]), np.array([np.nan]), np.array([np.nan]), np.array([np.nan]))
+        f = cuff_features(empty, t)
+        f["nibp_n_10m"] = np.zeros(t.size)
+        return f
     i = np.searchsorted(r.t, t, side="right") - 1
     ok = i >= 0
     ii = np.maximum(i, 0)
