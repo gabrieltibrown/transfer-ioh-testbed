@@ -35,6 +35,7 @@ from .pipeline import (
     docker_logs,
     job_arguments,
     log,
+    model_command,
     start,
     stop,
     stub_command,
@@ -65,6 +66,10 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--inference-timeout-ms", type=int, default=None, help="override pipeline.flink.inference_timeout_ms")
     ap.add_argument("--drain", type=float, default=None, help="seconds to wait after the replay (default: pipeline.run.drain_s)")
     ap.add_argument("--label", default="", help="free-text note stored in meta.json")
+    ap.add_argument("--model", choices=["rule", "gbm", "cnn"], default=None,
+                    help="serve this K1 model instead of the stub; the Flink job runs in raw mode")
+    ap.add_argument("--model-workers", type=int, default=2, help="model server worker threads")
+    ap.add_argument("--manifest", type=Path, default=None, help="replay manifest (default: the replay's own)")
     return ap.parse_args(argv)
 
 
@@ -99,9 +104,14 @@ def main(argv=None) -> int:
     bound = args.watermark_bound_ms if args.watermark_bound_ms is not None else fl["watermark_bound_ms"]
     inf_timeout = args.inference_timeout_ms if args.inference_timeout_ms is not None else fl["inference_timeout_ms"]
     drain = args.drain if args.drain is not None else float(rn.get("drain_s", 30))
+    raw = None
+    window_ms = slide_ms = None
+    if args.model:
+        from ioh_testbed.inference.model_server import SLIDE_MS, raw_arg
+        raw, window_ms, slide_ms = raw_arg(args.model), SLIDE_MS, SLIDE_MS
     job_args, job_cfg = job_arguments(
         fl, run_id=run_id, capacity=capacity, parallelism=parallelism, idleness_ms=idleness,
-        bound_ms=bound, inference_timeout_ms=inf_timeout,
+        bound_ms=bound, inference_timeout_ms=inf_timeout, window_ms=window_ms, slide_ms=slide_ms, raw=raw,
     )
 
     flink = Flink(fl["rest"])
@@ -116,8 +126,13 @@ def main(argv=None) -> int:
         probe_start = clock_probe(args.bootstrap, int(rn.get("clock_probes", 20)))
         log(f"  offset min {probe_start['min_s'] * 1000:.2f} ms, median {probe_start['median_s'] * 1000:.2f} ms")
 
-        log(f"stub: service {stub_cfg['service_ms']} ms cv {stub_cfg['service_cv']} workers {stub_cfg['workers']}")
-        stub_proc = start(stub_command(stub_cfg), logs / "stub.log")
+        if args.model:
+            log(f"model server: {args.model}, {args.model_workers} workers")
+            stub_proc = start(model_command(args.model, stub_cfg["port"], args.model_workers, stub_cfg["queue_max"]),
+                              logs / "model.log")
+        else:
+            log(f"stub: service {stub_cfg['service_ms']} ms cv {stub_cfg['service_cv']} workers {stub_cfg['workers']}")
+            stub_proc = start(stub_command(stub_cfg), logs / "stub.log")
         wait_http(f"http://localhost:{stub_cfg['port']}/healthz")
 
         job_id = submit_job(flink, Path(fl["jar"]), job_args, parallelism)
@@ -136,6 +151,8 @@ def main(argv=None) -> int:
         harness = [sys.executable, "-m", "ioh_testbed.replay", "--workload", str(args.workload),
                    "--scenario", str(args.scenario), "--cases", str(args.cases), "--duration", str(args.duration),
                    "--sink", "kafka", "--bootstrap", args.bootstrap, "--results", str(args.results), "--run-id", run_id]
+        if args.manifest:
+            harness += ["--manifest", str(args.manifest)]
         log(f"replay: {args.cases} cases x {args.duration:g} s")
         t_h = time.time()
         with (logs / "harness.log").open("ab") as f:
@@ -170,7 +187,9 @@ def main(argv=None) -> int:
         "pipeline_config": stamp.file_digest(args.pipeline),
         "job": {"id": job_id, "jar": str(fl["jar"]), "args": job_args, "config": job_cfg,
                 "flink_version": (flink.overview().get("flink-version") if job_id else None)},
-        "stub": {"config": stub_cfg, "final_stats": stub_stats},
+        "stub": {"config": stub_cfg if not args.model else None, "final_stats": stub_stats},
+        "model": ({"name": args.model, "workers": args.model_workers, "raw": raw} if args.model else None),
+        "manifest": stamp.file_digest(args.manifest) if args.manifest else None,
         "clock": {"start": probe_start if "probe_start" in locals() else None, "end": probe_end,
                   "offset_s": (probe_start["min_s"] if "probe_start" in locals() else 0.0),
                   "note": "vm = host + offset_s; min of LogAppendTime - t_produce over probes, includes one-way transit"},

@@ -31,6 +31,8 @@ ioh-labels = "ioh_testbed.models.labels:main"
 ioh-tier1 = "ioh_testbed.models.baselines:main"
 ioh-tier2 = "ioh_testbed.models.train_gbm:main"
 ioh-tier3 = "ioh_testbed.models.cnn:main"
+ioh-model = "ioh_testbed.inference.model_server:main"
+ioh-parity = "ioh_testbed.models.parity:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.6", "httpx>=0.27"]
