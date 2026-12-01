@@ -70,6 +70,7 @@ public final class Json {
             inf.put("tReturnedMs", p.tInferenceReturnedMs);
             inf.put("risk", p.risk);
             inf.put("subtask", p.subtask);
+            inf.put("requestBytes", p.requestBytes);
             if (p.error != null) {
                 inf.put("error", p.error);
             }

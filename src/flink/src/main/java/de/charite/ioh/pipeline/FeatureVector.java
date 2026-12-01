@@ -21,6 +21,8 @@ public class FeatureVector {
     public long tAppendNewestMs;
     public boolean appendTimeAuthoritative;
     public HashMap<String, LabelStats> features = new HashMap<>();
+    /** Raw mode only: the records of each forwarded label, oldest first. */
+    public HashMap<String, java.util.ArrayList<RawPacket>> series;
     public int subtask;
 
     public FeatureVector() {}

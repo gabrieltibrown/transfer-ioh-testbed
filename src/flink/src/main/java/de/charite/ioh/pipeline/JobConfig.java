@@ -28,6 +28,11 @@ public final class JobConfig implements Serializable {
     public long checkpointMs = 10_000;
     public int parallelism = -1; // -1: cluster default
     public String runId = "";
+    /**
+     * Raw mode: label -> lookback in ms, from {@code --raw LABEL:MS,LABEL:MS}.
+     * Empty: the windowed aggregate path.
+     */
+    public LinkedHashMap<String, Long> raw = new LinkedHashMap<>();
 
     public static JobConfig fromArgs(String[] args) {
         JobConfig c = new JobConfig();
@@ -56,6 +61,7 @@ public final class JobConfig implements Serializable {
         c.checkpointMs = longOf(kv, "checkpoint-ms", c.checkpointMs);
         c.parallelism = (int) longOf(kv, "parallelism", c.parallelism);
         c.runId = kv.getOrDefault("run-id", c.runId);
+        c.raw = parseRaw(kv.getOrDefault("raw", ""));
         if (c.windowMs <= 0 || c.slideMs <= 0 || c.windowMs % c.slideMs != 0) {
             throw new IllegalArgumentException("window-ms must be a positive multiple of slide-ms");
         }
@@ -63,6 +69,21 @@ public final class JobConfig implements Serializable {
             throw new IllegalArgumentException("inference-capacity must be >= 1");
         }
         return c;
+    }
+
+    static LinkedHashMap<String, Long> parseRaw(String spec) {
+        LinkedHashMap<String, Long> m = new LinkedHashMap<>();
+        for (String part : spec.split(",")) {
+            if (part.isBlank()) continue;
+            String[] kv = part.trim().split(":");
+            if (kv.length != 2) {
+                throw new IllegalArgumentException("raw entries are LABEL:LOOKBACK_MS, got " + part);
+            }
+            long ms = Long.parseLong(kv[1]);
+            if (ms <= 0) throw new IllegalArgumentException("raw lookback must be positive: " + part);
+            m.put(kv[0], ms);
+        }
+        return m;
     }
 
     private static long longOf(Map<String, String> kv, String key, long dflt) {
@@ -89,6 +110,7 @@ public final class JobConfig implements Serializable {
         m.put("checkpoint_ms", checkpointMs);
         m.put("parallelism", parallelism);
         m.put("run_id", runId);
+        m.put("raw", raw);
         return m;
     }
 

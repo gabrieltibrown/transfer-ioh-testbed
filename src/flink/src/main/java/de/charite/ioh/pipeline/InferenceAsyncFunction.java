@@ -61,10 +61,36 @@ public class InferenceAsyncFunction extends RichAsyncFunction<FeatureVector, Pre
             f.put("last", s.last);
             f.put("count", s.count);
         });
+        if (fv.series != null) {
+            ObjectNode series = body.putObject("series");
+            fv.series.forEach((label, packets) -> {
+                ObjectNode sn = series.putObject(label);
+                if (!packets.isEmpty() && packets.get(0).wave) {
+                    com.fasterxml.jackson.databind.node.ArrayNode arr = sn.putArray("packets");
+                    for (RawPacket p : packets) {
+                        ObjectNode pn = arr.addObject();
+                        pn.put("t0Ms", p.tFirstMs);
+                        pn.put("hz", p.hz);
+                        com.fasterxml.jackson.databind.node.ArrayNode v = pn.putArray("v");
+                        for (double x : p.v) {
+                            if (Double.isFinite(x)) v.add(x); else v.addNull();
+                        }
+                    }
+                } else {
+                    com.fasterxml.jackson.databind.node.ArrayNode t = sn.putArray("tMs");
+                    com.fasterxml.jackson.databind.node.ArrayNode v = sn.putArray("v");
+                    for (RawPacket p : packets) {
+                        t.add(p.tFirstMs);
+                        if (Double.isFinite(p.v[0])) v.add(p.v[0]); else v.addNull();
+                    }
+                }
+            });
+        }
+        final byte[] payload = mapper.writeValueAsBytes(body);
         HttpRequest req = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofMillis(timeoutMs))
                 .header("content-type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body)))
+                .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
                 .build();
         final long tSent = System.currentTimeMillis();
         final int subtask = getRuntimeContext().getTaskInfo().getIndexOfThisSubtask();
@@ -80,6 +106,7 @@ public class InferenceAsyncFunction extends RichAsyncFunction<FeatureVector, Pre
             p.tInferenceSentMs = tSent;
             p.tInferenceReturnedMs = System.currentTimeMillis();
             p.subtask = subtask;
+            p.requestBytes = payload.length;
             if (err != null) {
                 p.status = err.getClass().getSimpleName().contains("Timeout") ? "timeout" : "error";
                 p.error = err.toString();
