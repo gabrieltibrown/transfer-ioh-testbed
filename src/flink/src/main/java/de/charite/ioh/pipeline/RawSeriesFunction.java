@@ -15,8 +15,11 @@ import java.util.LinkedHashMap;
  * records of the labels the model asks for and hand them over every slide.
  * Grid times are multiples of the slide in event time, fired by event-time
  * timers, so a grid time fires once the watermark has passed it, as a window
- * end would. The emitted FeatureVector carries the same timing fields as the
- * window path, so the latency metrics are unchanged.
+ * end would. Every record of the case schedules its grid time, so a case gets
+ * a prediction every slide while it is sending anything, whatever labels the
+ * model reads. The latency fields describe the records that completed the grid
+ * interval, not the (possibly older) records the model reads: a cuff reading
+ * minutes old does not make the pipeline minutes slow.
  */
 public class RawSeriesFunction extends KeyedProcessFunction<String, Measurement, FeatureVector> {
     private static final long serialVersionUID = 1L;
@@ -44,17 +47,17 @@ public class RawSeriesFunction extends KeyedProcessFunction<String, Measurement,
 
     @Override
     public void processElement(Measurement m, Context ctx, Collector<FeatureVector> out) throws Exception {
-        if (!lookbackMs.containsKey(m.label)) {
-            return;
-        }
         RawBuffer b = state.value();
         if (b == null) {
             b = new RawBuffer();
         }
-        b.add(m.label, RawPacket.of(m));
         long t = gridAtOrAfter(m.eventTimeMs, slideMs);
         if (t > b.lastFiredMs) {
+            b.note(t, m.eventTimeFirstMs, m.eventTimeMs, m.tAppendMs);
             ctx.timerService().registerEventTimeTimer(t);
+        }
+        if (lookbackMs.containsKey(m.label)) {
+            b.add(m.label, RawPacket.of(m));
         }
         state.update(b);
     }
@@ -73,19 +76,18 @@ public class RawSeriesFunction extends KeyedProcessFunction<String, Measurement,
         fv.partial = fv.windowStartMs < b.firstEventMs;
         fv.watermarkAtFireMs = ctx.timerService().currentWatermark();
         fv.tWindowFiredMs = System.currentTimeMillis();
-        fv.tEventOldestMs = Long.MAX_VALUE;
-        fv.tEventNewestMs = Long.MIN_VALUE;
-        fv.tAppendOldestMs = Long.MAX_VALUE;
-        fv.tAppendNewestMs = Long.MIN_VALUE;
+        // Latency fields: the records that completed this grid interval (all labels),
+        // so T_pipeline means the same for every model. Counts: what the model gets.
+        long[] timing = b.takePending(t);
+        fv.tEventOldestMs = timing[0];
+        fv.tEventNewestMs = timing[1];
+        fv.tAppendOldestMs = timing[2];
+        fv.tAppendNewestMs = timing[3];
         fv.appendTimeAuthoritative = true;
         for (ArrayList<RawPacket> list : series.values()) {
             for (RawPacket p : list) {
                 fv.nRecords++;
                 if (p.wave) fv.nWave++; else fv.nNumeric++;
-                fv.tEventOldestMs = Math.min(fv.tEventOldestMs, p.tFirstMs);
-                fv.tEventNewestMs = Math.max(fv.tEventNewestMs, p.tLastMs);
-                fv.tAppendOldestMs = Math.min(fv.tAppendOldestMs, p.tAppendMs);
-                fv.tAppendNewestMs = Math.max(fv.tAppendNewestMs, p.tAppendMs);
                 fv.appendTimeAuthoritative &= p.appendTimeAuthoritative;
             }
         }
@@ -94,7 +96,7 @@ public class RawSeriesFunction extends KeyedProcessFunction<String, Measurement,
         b.lastFiredMs = t;
         b.trim(t, lookbackMs, slideMs);
         state.update(b);
-        if (fv.nRecords > 0) {
+        if (timing[4] > 0) {
             out.collect(fv);
         }
     }

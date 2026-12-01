@@ -69,6 +69,20 @@ class RawBufferTest {
     }
 
     @Test
+    void pendingTimingFoldsEveryGridTimeUpToT() {
+        RawBuffer b = new RawBuffer();
+        b.note(30_000, 25_000, 29_000, 29_010);
+        b.note(30_000, 28_000, 30_000, 30_020);
+        b.note(60_000, 45_000, 59_000, 59_030);
+        long[] r = b.takePending(30_000);
+        assertEquals(25_000, r[0]);
+        assertEquals(30_000, r[1]);
+        assertEquals(30_020, r[3]);
+        assertEquals(2, r[4]);
+        assertEquals(1, b.pending.size());
+    }
+
+    @Test
     void gridTimesAreMultiplesOfTheSlide() {
         assertEquals(30_000, RawSeriesFunction.gridAtOrAfter(30_000, 30_000));
         assertEquals(60_000, RawSeriesFunction.gridAtOrAfter(30_001, 30_000));
