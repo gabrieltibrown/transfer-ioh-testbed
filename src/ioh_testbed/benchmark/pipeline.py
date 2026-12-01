@@ -177,7 +177,7 @@ def wipe_checkpoints() -> None:
 
 def job_arguments(fl: dict, *, run_id: str, capacity: int, parallelism: int, idleness_ms: int,
                   bound_ms: int, inference_timeout_ms: int, window_ms: int | None = None,
-                  slide_ms: int | None = None) -> tuple[list[str], dict]:
+                  slide_ms: int | None = None, raw: str | None = None) -> tuple[list[str], dict]:
     """Program arguments for the Flink job and the matching description for
     ``meta.json``, from a pipeline config's ``flink`` section plus overrides."""
     window_ms = int(window_ms if window_ms is not None else fl["window_ms"])
@@ -193,6 +193,8 @@ def job_arguments(fl: dict, *, run_id: str, capacity: int, parallelism: int, idl
         "--inference-timeout-ms", str(inference_timeout_ms), "--checkpoint-ms", str(fl["checkpoint_ms"]),
         "--parallelism", str(parallelism), "--run-id", run_id,
     ]
+    if raw:
+        args += ["--raw", raw]
     cfg = {
         "bootstrap": fl["bootstrap_in_cluster"], "group_id": group,
         "window_ms": window_ms, "slide_ms": slide_ms, "watermark_bound_ms": int(bound_ms),
@@ -201,6 +203,7 @@ def job_arguments(fl: dict, *, run_id: str, capacity: int, parallelism: int, idl
         "inference_capacity_total": int(capacity) * max(int(parallelism), 1),
         "inference_timeout_ms": int(inference_timeout_ms), "checkpoint_ms": fl["checkpoint_ms"],
         "parallelism": int(parallelism),
+        "raw": raw or None,
     }
     return args, cfg
 
@@ -210,6 +213,11 @@ def stub_command(stub_cfg: dict) -> list[str]:
             "--service-ms", str(stub_cfg["service_ms"]), "--service-cv", str(stub_cfg["service_cv"]),
             "--workers", str(stub_cfg["workers"]), "--queue-max", str(stub_cfg["queue_max"]),
             "--seed", str(stub_cfg.get("seed", 0)), "--port", str(stub_cfg["port"])]
+
+
+def model_command(model: str, port: int, workers: int, queue_max: int) -> list[str]:
+    return [sys.executable, "-m", "ioh_testbed.inference.model_server", "--model", model,
+            "--workers", str(workers), "--queue-max", str(queue_max), "--port", str(port)]
 
 
 def submit_job(flink: Flink, jar: Path, args: list[str], parallelism: int) -> str:

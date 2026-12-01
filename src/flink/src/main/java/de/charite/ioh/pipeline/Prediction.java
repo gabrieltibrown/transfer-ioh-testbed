@@ -15,6 +15,8 @@ public class Prediction {
     /** The stub's own response body, verbatim, for the queueing decomposition. */
     public JsonNode stub;
     public String error;
+    /** Size of the inference request body. */
+    public long requestBytes;
     public int subtask;
 
     public Prediction() {}

@@ -1,0 +1,34 @@
+# Monitoring level A (K1 concept, 2026-10-14): non-invasive cuff pressure plus
+# continuous standard monitoring, no arterial line. The tier 1-3 models read
+# exactly these labels.
+# Waves are emitted as in standard_anaesthesia (ECG 500 Hz, PLETH decimated
+# 500 -> 125, capnography and airway pressure at 62.5). Numerics are emitted at
+# the monitor's own observation times ("observed": Solar8000 every 2 s, BIS
+# every 1 s, Primus every ~7 s), not held onto a grid, so the models see what
+# they were trained on. NIBP is emitted once per reading ("reading"): the
+# three components form one group and a reading is a change of their joint
+# value. target_hz for those is nominal, for expected-record counts only.
+name: level_a
+observation_window_s: 1800
+speed: 1.0
+assignment: round_robin
+profiles:
+  - name: level_a
+    tracks:
+      - {source: SNUADC/ECG_II,        label: ECG_II,   kind: wave,    target_hz: 500}
+      - {source: SNUADC/PLETH,         label: PLETH,    kind: wave,    target_hz: 125}
+      - {source: Primus/CO2,           label: CO2,      kind: wave,    target_hz: 62.5}
+      - {source: Primus/AWP,           label: AWP,      kind: wave,    target_hz: 62.5}
+      - {source: Solar8000/NIBP_SBP,   label: NIBP_SBP, kind: numeric, target_hz: 0.0067, emit: reading}
+      - {source: Solar8000/NIBP_DBP,   label: NIBP_DBP, kind: numeric, target_hz: 0.0067, emit: reading}
+      - {source: Solar8000/NIBP_MBP,   label: NIBP_MBP, kind: numeric, target_hz: 0.0067, emit: reading}
+      - {source: Solar8000/HR,         label: HR,       kind: numeric, target_hz: 0.5, emit: observed}
+      - {source: Solar8000/PLETH_SPO2, label: SPO2,     kind: numeric, target_hz: 0.5, emit: observed}
+      - {source: Solar8000/PLETH_HR,   label: PLETH_HR, kind: numeric, target_hz: 0.5, emit: observed}
+      - {source: Solar8000/ETCO2,      label: ETCO2,    kind: numeric, target_hz: 0.5, emit: observed}
+      - {source: Solar8000/RR_CO2,     label: RR,       kind: numeric, target_hz: 0.5, emit: observed}
+      - {source: BIS/BIS,              label: BIS,      kind: numeric, target_hz: 1.0, emit: observed}
+      - {source: Primus/TV,            label: TV,       kind: numeric, target_hz: 0.14, emit: observed}
+      - {source: Primus/MV,            label: MV,       kind: numeric, target_hz: 0.14, emit: observed}
+      - {source: Primus/PEEP_MBAR,     label: PEEP,     kind: numeric, target_hz: 0.14, emit: observed}
+      - {source: Primus/PIP_MBAR,      label: PIP,      kind: numeric, target_hz: 0.14, emit: observed}

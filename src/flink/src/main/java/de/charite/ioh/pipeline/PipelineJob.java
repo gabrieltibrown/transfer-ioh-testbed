@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit;
  *     -> keyBy(caseId)
  *     -> ProgressFunction                          side output: progress topic
  *     -> SlidingEventTimeWindows(window, slide)    FeatureAggregate + FeatureWindowFunction
+ *        or, with --raw, RawSeriesFunction          raw records per label every slide
  *     -> AsyncDataStream.unorderedWait             InferenceAsyncFunction, bounded capacity
  *     -> KafkaSink(predictions)
  * </pre>
@@ -71,11 +72,16 @@ public final class PipelineJob {
                 .sinkTo(sink(cfg, new ProgressSerializer(cfg.progressTopic)))
                 .name("progress-sink");
 
-        DataStream<FeatureVector> features = tracked
-                .keyBy(m -> m.caseId)
-                .window(SlidingEventTimeWindows.of(Duration.ofMillis(cfg.windowMs), Duration.ofMillis(cfg.slideMs)))
-                .aggregate(new FeatureAggregate(), new FeatureWindowFunction())
-                .name("features");
+        DataStream<FeatureVector> features = cfg.raw.isEmpty()
+                ? tracked
+                        .keyBy(m -> m.caseId)
+                        .window(SlidingEventTimeWindows.of(Duration.ofMillis(cfg.windowMs), Duration.ofMillis(cfg.slideMs)))
+                        .aggregate(new FeatureAggregate(), new FeatureWindowFunction())
+                        .name("features")
+                : tracked
+                        .keyBy(m -> m.caseId)
+                        .process(new RawSeriesFunction(cfg.raw, cfg.slideMs))
+                        .name("features");
 
         DataStream<Prediction> predictions = AsyncDataStream.unorderedWait(
                 features,

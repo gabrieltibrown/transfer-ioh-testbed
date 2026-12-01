@@ -1,0 +1,57 @@
+{
+ "model": "gbm",
+ "run_id": "parity-gbm",
+ "n": 180,
+ "cases": [
+  3482,
+  3721
+ ],
+ "abs_diff_max": 0.0,
+ "abs_diff_p99": 0.0,
+ "abs_diff_median": 0.0,
+ "share_within_1e-6": 1.0,
+ "share_within_0.01": 1.0,
+ "post_intubation_abs_diff_max": 0.0,
+ "worst": [
+  {
+   "case": 3482,
+   "t": 24.43294906616211,
+   "h": 150,
+   "served": 0.008571522422212144,
+   "offline": 0.008571522422212144,
+   "pre_intubation": true
+  },
+  {
+   "case": 3482,
+   "t": 24.43294906616211,
+   "h": 300,
+   "served": 0.023864272334192842,
+   "offline": 0.023864272334192842,
+   "pre_intubation": true
+  },
+  {
+   "case": 3482,
+   "t": 24.43294906616211,
+   "h": 600,
+   "served": 0.03765713253728589,
+   "offline": 0.03765713253728589,
+   "pre_intubation": true
+  },
+  {
+   "case": 3721,
+   "t": 24.43294906616211,
+   "h": 150,
+   "served": 0.009503817671482317,
+   "offline": 0.009503817671482317,
+   "pre_intubation": true
+  },
+  {
+   "case": 3721,
+   "t": 24.43294906616211,
+   "h": 300,
+   "served": 0.029054856780456523,
+   "offline": 0.029054856780456523,
+   "pre_intubation": true
+  }
+ ]
+}

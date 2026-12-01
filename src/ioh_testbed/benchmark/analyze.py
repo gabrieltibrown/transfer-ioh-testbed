@@ -44,7 +44,11 @@ def analyze(run_dir: Path, slope_tolerance: float | None = None) -> dict:
     poll = read_jsonl(run_dir / "poller.jsonl")
 
     terms = [prediction_terms(p, clock, bound_ms) for p in preds]
-    full = [t for t in terms if not t["partial"] and t["status"] == "ok"]
+    # Raw mode (a K1 model behind the server): "partial" only means the longest
+    # lookback is not yet filled, which does not change how a prediction travels,
+    # so every ok prediction counts. Window mode keeps the sprint 03-06 rule.
+    raw_mode = bool((meta.get("job", {}).get("config", {}) or {}).get("raw"))
+    full = [t for t in terms if (raw_mode or not t["partial"]) and t["status"] == "ok"]
     by_status: dict[str, int] = defaultdict(int)
     for t in terms:
         by_status[str(t["status"])] += 1
