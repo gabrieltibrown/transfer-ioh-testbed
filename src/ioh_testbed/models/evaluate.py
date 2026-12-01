@@ -162,7 +162,13 @@ def calibrate(train_score: np.ndarray, train_y: np.ndarray):
     lr = LogisticRegression(C=1e6)
     mu, sd = float(train_score.mean()), float(train_score.std() or 1.0)
     lr.fit(((train_score - mu) / sd)[:, None], train_y)
-    return lambda s: lr.predict_proba(((np.asarray(s) - mu) / sd)[:, None])[:, 1]
+    a, b = float(lr.coef_[0, 0]) / sd, float(lr.intercept_[0]) - float(lr.coef_[0, 0]) * mu / sd
+
+    def to_prob(s):
+        return 1.0 / (1.0 + np.exp(-(a * np.asarray(s, dtype=float) + b)))
+
+    to_prob.params = {"a": a, "b": b}  # p = sigmoid(a * score + b)
+    return to_prob
 
 
 def evaluate_scores(frame: pd.DataFrame, events: dict[str, dict[int, CaseEvents]], horizons_s,

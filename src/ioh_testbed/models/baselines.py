@@ -77,6 +77,7 @@ def main(argv=None) -> int:
     ap.add_argument("--samples", type=Path, default=Path("data/models/samples.parquet"))
     ap.add_argument("--split", type=Path, default=Path("sprints/07-08_models/split.json"))
     ap.add_argument("--out", type=Path, default=Path("sprints/07-08_models/results/tier1.json"))
+    ap.add_argument("--models", type=Path, default=Path("sprints/07-08_models/models"))
     ap.add_argument("--n-boot", type=int, default=200)
     args = ap.parse_args(argv)
 
@@ -92,6 +93,16 @@ def main(argv=None) -> int:
             b[f"score_{int(h)}"] = trend_score(r, t, h)
         frames["last_map"].append(a)
         frames["trend"].append(b)
+    # Platt parameters of the last-reading rule, for the model server.
+    from ioh_testbed.models.evaluate import calibrate
+    lm = pd.concat(frames["last_map"], ignore_index=True)
+    platt = {}
+    for h in HORIZONS_S:
+        tr = lm[(lm["part"] == "train") & (lm[f"y_{int(h)}"] != -1)]
+        platt[str(int(h))] = calibrate(tr[f"score_{int(h)}"].to_numpy(), tr[f"y_{int(h)}"].to_numpy()).params
+    args.models.mkdir(parents=True, exist_ok=True)
+    (args.models / "rule_last_map.json").write_text(json.dumps(
+        {"rule": "score = -last cuff MAP; p = sigmoid(a * score + b), Platt on train", "platt": platt}, indent=1) + "\n")
     results = {
         "git": git_provenance(), "split": file_digest(args.split),
         "config": {"trend_readings": TREND_READINGS, "trend_lookback_s": TREND_LOOKBACK_S,
