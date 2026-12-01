@@ -61,17 +61,24 @@ def main(argv=None) -> int:
     ap.add_argument("--models", type=Path, default=Path("sprints/07-08_models/models"))
     ap.add_argument("--cache", type=Path, default=Path("data/models/features_tier2.parquet"))
     ap.add_argument("--n-boot", type=int, default=200)
+    ap.add_argument("--drop", default="", help="comma-separated features to leave out (ablation)")
+    ap.add_argument("--name", default="gbm", help="model name in results and model files")
     args = ap.parse_args(argv)
 
     t0 = time.time()
     s, readings, events = load_frame(args.data, args.samples, args.split)
     X = build_features(args.data, s, readings, args.cache)
+    drop = [c for c in args.drop.split(",") if c]
+    unknown = set(drop) - set(X.columns)
+    if unknown:
+        raise SystemExit(f"unknown features to drop: {sorted(unknown)}")
+    X = X.drop(columns=drop)
     cols = list(X.columns)
     print(f"features: {len(cols)} columns, {len(X)} rows ({time.time() - t0:.0f} s)")
 
     frame = s.copy()
     results = {"git": git_provenance(), "split": file_digest(args.split),
-               "config": {"grid": GRID, "fixed": FIXED, "features": cols, "n_boot": args.n_boot,
+               "config": {"grid": GRID, "fixed": FIXED, "features": cols, "dropped": drop, "n_boot": args.n_boot,
                           "selection": "validation AUPRC", "calibration": "none (model probabilities)",
                           "operating_point": "80% of positive val points flagged"},
                "selection": {}, "importance": {}, "timing": {}, "models": {}}
@@ -104,7 +111,7 @@ def main(argv=None) -> int:
             t1 = time.perf_counter()
             model.predict_proba(row)
             lat.append(time.perf_counter() - t1)
-        path = args.models / f"gbm_h{hk}.pkl"
+        path = args.models / f"{args.name}_h{hk}.pkl"
         path.write_bytes(pickle.dumps({"model": model, "features": cols, "horizon_s": h}))
         results["timing"][f"h{hk}"] = {"fit_s": best["fit_s"], "predict_one_ms_p50": float(np.median(lat) * 1000),
                                        "predict_one_ms_p99": float(np.percentile(lat, 99) * 1000),
@@ -116,7 +123,7 @@ def main(argv=None) -> int:
             order = np.argsort(pi.importances_mean)[::-1][:20]
             results["importance"]["h300"] = [{"feature": cols[i], "auprc_drop": float(pi.importances_mean[i])}
                                              for i in order]
-    results["models"]["gbm"] = evaluate_scores(frame, events, HORIZONS_S, n_boot=args.n_boot,
+    results["models"][args.name] = evaluate_scores(frame, events, HORIZONS_S, n_boot=args.n_boot,
                                                needs_calibration=False)
     args.out.write_text(json.dumps(results, indent=1) + "\n")
     from ioh_testbed.models.baselines import summary
