@@ -189,6 +189,45 @@ uv run ioh-demo-snapshot --file results/demo/snapshot.json   # refreshed every 2
 write their harness metadata to `results/demo/` (gitignored). The console is a
 demonstration aid, not an experiment: the thesis numbers come from `ioh-run`.
 
+### K1 models (sprint 07-08)
+
+Three hypotension models for the PhD students' K1 task at monitoring level A
+(cuff pressure plus standard monitoring, no arterial line), trained on VitalDB
+and served behind the pipeline. Results and the full method are in
+`sprints/07-08_models/`.
+
+```bash
+uv run ioh-dataset --n-cases 800            # level-A cohort -> data/models/ (~1.7 GB, ~20 min, resumable)
+uv run ioh-labels                           # K1 labels -> data/models/samples.parquet, coverage report
+uv run ioh-tier1                            # rules (last reading, trend), evaluation -> results/tier1.json
+uv run ioh-tier2 --drop nibp_since_s,nibp_prev_interval_s,nibp_n_10m --name gbm_no_timing \
+  --out sprints/07-08_models/results/tier2_no_timing.json   # the served gradient-boosting variant
+uv run ioh-tier3                            # CNN on 60 s ECG + pleth (MPS if available, ~6 min)
+uv run ioh-dataset --replay-manifest 8      # fetch 8 test-split cases for live replay
+```
+
+`--split-only` rebuilds the index and `split.json` from the cases on disk.
+The committed `split.json` and `models/` are what the results were produced
+with; retraining writes over `models/`.
+
+A live run with a real model instead of the stub (Flink runs in raw mode and
+the model server reads the same code as training):
+
+```bash
+uv run ioh-run \
+  --workload configs/workload/level_a.yaml \
+  --scenario configs/scenarios/dwc_10s.yaml \
+  --pipeline configs/pipeline/laptop.yaml \
+  --manifest src/ioh_testbed/replay/manifest_level_a.json \
+  --model gbm --cases 2 --duration 900 [--model-workers 2]
+uv run ioh-parity results/<run_id>          # live predictions against the offline models
+```
+
+`--model` is `rule`, `gbm` or `cnn`. The model server (`ioh-model`) can also
+run on its own; `GET /profile` lists the labels and lookbacks it needs from
+Flink. Live runs must start at the beginning of a recording: gradient boosting
+uses minutes since intubation, which the server detects from the stream.
+
 ### Harness calibration
 
 ```bash
@@ -224,8 +263,10 @@ With the sprint tag and the SHA-256s in `meta.json`, the number is reproducible.
 
 - `src/ioh_testbed/` — the single evolving codebase. `replay/` (reader,
   packetizer, wire records, schedule, pacer, Kafka sink, CLI), `inference/`
-  (the configurable stub), `interface/` (the minimal consumer), `benchmark/`
-  (metrics, orchestrator, poller, analysis, offline reference, provenance). Git
+  (the configurable stub and the K1 model server), `interface/` (the minimal consumer), `benchmark/`
+  (metrics, orchestrator, poller, analysis, offline reference, provenance),
+  `models/` (level-A cohort, K1 labels, features, the three tiers, evaluation,
+  parity). Git
   history is the source of truth; the pipeline is never forked into per-week
   copies.
 - `src/flink/` — the Flink job (Java 17, Maven), built in a container.
@@ -248,7 +289,9 @@ With the sprint tag and the SHA-256s in `meta.json`, the number is reproducible.
 
 ## Status
 
-**Sprint 03-06 in progress.** The full path replay, Kafka, Flink, inference
-stub, interface exists and is measured end to end; see
+**Sprint 07-08 done.** Three real K1 models (a rule, gradient boosting, a
+CNN) are trained, evaluated and served through the pipeline, with live
+predictions matching the offline models; see `sprints/07-08_models/`. The full
+path replay, Kafka, Flink, inference, interface was built and measured in
 `sprints/03-06_pipeline-skeleton/`. Stability-criterion calibration and the
-concurrency and inference sweeps are weeks 7-12.
+concurrency and inference sweeps follow, now with real models.
