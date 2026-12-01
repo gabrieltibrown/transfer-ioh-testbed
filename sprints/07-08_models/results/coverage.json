@@ -1,0 +1,109 @@
+{
+ "git": {
+  "commit": "4d543239ff2fddb9898d1f0218b3b8d02361c53b",
+  "describe": "sprint/03-06-15-g4d54323-dirty",
+  "branch": "sprint/07-08-models",
+  "dirty": true
+ },
+ "split": {
+  "path": "sprints/07-08_models/split.json",
+  "sha256": "6e454a6a64062a76b1be8553eac1a65d4e57dbb1f975e7e29c838393b2f2eaac",
+  "bytes": 6923
+ },
+ "grid_s": 30.0,
+ "horizons_s": [
+  150.0,
+  300.0,
+  600.0
+ ],
+ "cases": 800,
+ "cases_excluded": 0,
+ "excluded_reasons": {},
+ "cases_with_no_valid_point": 0,
+ "grid_points": 190497,
+ "valid_points": 162275,
+ "invalid_breakdown": {
+  "no_reading_yet": 84,
+  "sparse_nibp": 9761,
+  "last_reading_below_65": 19623
+ },
+ "episodes_in_span": 1550,
+ "median_since_reading_s": 73.51599979400635,
+ "by_split": {
+  "test": {
+   "cases": 152,
+   "valid_points": 28938,
+   "h150": {
+    "labelled": 27537,
+    "masked_fraction": 0.0484,
+    "positive": 1367,
+    "positive_rate": 0.0496,
+    "positive_rate_last_map_gt75": 0.0131
+   },
+   "h300": {
+    "labelled": 28579,
+    "masked_fraction": 0.0124,
+    "positive": 2415,
+    "positive_rate": 0.0845,
+    "positive_rate_last_map_gt75": 0.0321
+   },
+   "h600": {
+    "labelled": 28683,
+    "masked_fraction": 0.0088,
+    "positive": 3931,
+    "positive_rate": 0.137,
+    "positive_rate_last_map_gt75": 0.062
+   }
+  },
+  "train": {
+   "cases": 501,
+   "valid_points": 101204,
+   "h150": {
+    "labelled": 95871,
+    "masked_fraction": 0.0527,
+    "positive": 4630,
+    "positive_rate": 0.0483,
+    "positive_rate_last_map_gt75": 0.0133
+   },
+   "h300": {
+    "labelled": 99917,
+    "masked_fraction": 0.0127,
+    "positive": 8058,
+    "positive_rate": 0.0806,
+    "positive_rate_last_map_gt75": 0.0306
+   },
+   "h600": {
+    "labelled": 100359,
+    "masked_fraction": 0.0083,
+    "positive": 12809,
+    "positive_rate": 0.1276,
+    "positive_rate_last_map_gt75": 0.0634
+   }
+  },
+  "val": {
+   "cases": 147,
+   "valid_points": 32133,
+   "h150": {
+    "labelled": 30632,
+    "masked_fraction": 0.0467,
+    "positive": 1432,
+    "positive_rate": 0.0467,
+    "positive_rate_last_map_gt75": 0.0116
+   },
+   "h300": {
+    "labelled": 31821,
+    "masked_fraction": 0.0097,
+    "positive": 2544,
+    "positive_rate": 0.0799,
+    "positive_rate_last_map_gt75": 0.0301
+   },
+   "h600": {
+    "labelled": 31901,
+    "masked_fraction": 0.0072,
+    "positive": 4198,
+    "positive_rate": 0.1316,
+    "positive_rate_last_map_gt75": 0.065
+   }
+  }
+ }
+}

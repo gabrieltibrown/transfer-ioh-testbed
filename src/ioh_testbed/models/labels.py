@@ -27,6 +27,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from ioh_testbed.benchmark.stamp import file_digest, git_provenance
+
 GRID_S = 30.0
 HORIZONS_S = (150.0, 300.0, 600.0)
 MAP_THRESHOLD = 65.0
@@ -204,6 +206,7 @@ def main(argv=None) -> int:
     samples.to_parquet(args.out)
     excluded = [i for i in infos if "excluded" in i]
     report = {
+        "git": git_provenance(), "split": file_digest(args.split),
         "grid_s": GRID_S, "horizons_s": list(HORIZONS_S),
         "cases": len(infos), "cases_excluded": len(excluded),
         "excluded_reasons": pd.Series([i["excluded"] for i in excluded]).value_counts().to_dict(),
