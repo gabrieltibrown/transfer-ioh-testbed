@@ -1,0 +1,165 @@
+{
+ "source": "VitalDB open dataset (Lee et al. 2022)",
+ "api": "https://api.vitaldb.net",
+ "fetched_utc": "2026-12-01T14:27:45Z",
+ "selection": "level-A test-split cases, >= 1 h, intubated within 20 min, most 5-min positives first",
+ "split_sha256": "89ed5e20fcfaaacfee4ecd563e3a7b360f660ac13a3de28a90b80f8d6bfabf4a",
+ "cases": [
+  {
+   "caseid": 3721,
+   "file": "3721.parquet",
+   "bytes": 19230146,
+   "sha256": "97f5aa63b8d3f96b937d85039a73e8b8c87ca7a0ff6819b851a390ed75499ac1",
+   "duration_s": 17892.0,
+   "wave_tracks": [
+    "BIS/EEG1_WAV",
+    "BIS/EEG2_WAV",
+    "Primus/AWP",
+    "Primus/CO2",
+    "SNUADC/ECG_II",
+    "SNUADC/ECG_V5",
+    "SNUADC/PLETH"
+   ],
+   "n_wave_tracks": 7,
+   "n_numeric_tracks": 68,
+   "t_intubation_s": 486.6,
+   "positives_h300": 75
+  },
+  {
+   "caseid": 3482,
+   "file": "3482.parquet",
+   "bytes": 16580336,
+   "sha256": "5e0eb813422676cb61b37b1e6c21baaef241f1e6853bbb972973b8cdb94fd64a",
+   "duration_s": 13835.3,
+   "wave_tracks": [
+    "BIS/EEG1_WAV",
+    "BIS/EEG2_WAV",
+    "Primus/AWP",
+    "Primus/CO2",
+    "SNUADC/ECG_II",
+    "SNUADC/ECG_V5",
+    "SNUADC/PLETH"
+   ],
+   "n_wave_tracks": 7,
+   "n_numeric_tracks": 76,
+   "t_intubation_s": 376.6,
+   "positives_h300": 71
+  },
+  {
+   "caseid": 3624,
+   "file": "3624.parquet",
+   "bytes": 22406179,
+   "sha256": "f47dfdca0ac876b1dbb695a7a777279df1a784de0fac8421ac10a422420e38e0",
+   "duration_s": 16164.9,
+   "wave_tracks": [
+    "BIS/EEG1_WAV",
+    "BIS/EEG2_WAV",
+    "Primus/AWP",
+    "Primus/CO2",
+    "SNUADC/ECG_II",
+    "SNUADC/ECG_V5",
+    "SNUADC/PLETH"
+   ],
+   "n_wave_tracks": 7,
+   "n_numeric_tracks": 70,
+   "t_intubation_s": 396.4,
+   "positives_h300": 64
+  },
+  {
+   "caseid": 3448,
+   "file": "3448.parquet",
+   "bytes": 8184025,
+   "sha256": "26379e51f6a87d5d2b065a89fcc0af7f7b51f335b1825b13b031a00c6fd60c67",
+   "duration_s": 16987.8,
+   "wave_tracks": [
+    "Primus/AWP",
+    "Primus/CO2",
+    "SNUADC/ECG_II",
+    "SNUADC/PLETH"
+   ],
+   "n_wave_tracks": 4,
+   "n_numeric_tracks": 62,
+   "t_intubation_s": 309.3,
+   "positives_h300": 57
+  },
+  {
+   "caseid": 1349,
+   "file": "1349.parquet",
+   "bytes": 7365842,
+   "sha256": "959f5192dd2274d95bb37c950a69de776711d4a4ba127e0425d62867f77f13b0",
+   "duration_s": 6711.0,
+   "wave_tracks": [
+    "BIS/EEG1_WAV",
+    "BIS/EEG2_WAV",
+    "Primus/AWP",
+    "Primus/CO2",
+    "SNUADC/ECG_II",
+    "SNUADC/ECG_V5",
+    "SNUADC/PLETH"
+   ],
+   "n_wave_tracks": 7,
+   "n_numeric_tracks": 77,
+   "t_intubation_s": 335.6,
+   "positives_h300": 55
+  },
+  {
+   "caseid": 4592,
+   "file": "4592.parquet",
+   "bytes": 15410784,
+   "sha256": "7edc02f7a9a0f83bd3da975652ea4bf2b649ed44cc76e6229233ca171abd95ca",
+   "duration_s": 14163.3,
+   "wave_tracks": [
+    "BIS/EEG1_WAV",
+    "BIS/EEG2_WAV",
+    "Primus/AWP",
+    "Primus/CO2",
+    "SNUADC/ECG_II",
+    "SNUADC/ECG_V5",
+    "SNUADC/PLETH"
+   ],
+   "n_wave_tracks": 7,
+   "n_numeric_tracks": 72,
+   "t_intubation_s": 417.0,
+   "positives_h300": 50
+  },
+  {
+   "caseid": 540,
+   "file": "540.parquet",
+   "bytes": 11508540,
+   "sha256": "b005d344ff52bc66529bc5b0016a22da038409e6a03aeba448a9b0ddbea80eb1",
+   "duration_s": 13851.6,
+   "wave_tracks": [
+    "BIS/EEG1_WAV",
+    "BIS/EEG2_WAV",
+    "Primus/AWP",
+    "Primus/CO2",
+    "SNUADC/ECG_II",
+    "SNUADC/PLETH"
+   ],
+   "n_wave_tracks": 6,
+   "n_numeric_tracks": 65,
+   "t_intubation_s": 367.0,
+   "positives_h300": 49
+  },
+  {
+   "caseid": 3115,
+   "file": "3115.parquet",
+   "bytes": 15292312,
+   "sha256": "b05e872682f8c17534142fec64f756401a80f859a64ac9b56b3b8bd0116cafa0",
+   "duration_s": 14282.2,
+   "wave_tracks": [
+    "BIS/EEG1_WAV",
+    "BIS/EEG2_WAV",
+    "Primus/AWP",
+    "Primus/CO2",
+    "SNUADC/ECG_II",
+    "SNUADC/ECG_V5",
+    "SNUADC/PLETH"
+   ],
+   "n_wave_tracks": 7,
+   "n_numeric_tracks": 75,
+   "t_intubation_s": 1079.3,
+   "positives_h300": 45
+  }
+ ]
+}
