@@ -15,6 +15,7 @@ dependencies = [
     "pyyaml>=6.0",
     "httpx>=0.27",
     "websockets>=13",
+    "scikit-learn>=1.9.1",
 ]
 
 [project.scripts]
@@ -26,6 +27,7 @@ ioh-demo = "ioh_testbed.demo.server:main"
 ioh-demo-snapshot = "ioh_testbed.demo.snapshot:main"
 ioh-dataset = "ioh_testbed.models.dataset:main"
 ioh-labels = "ioh_testbed.models.labels:main"
+ioh-tier1 = "ioh_testbed.models.baselines:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.6", "httpx>=0.27"]
