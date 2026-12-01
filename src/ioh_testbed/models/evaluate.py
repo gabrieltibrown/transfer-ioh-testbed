@@ -89,7 +89,7 @@ def threshold_for_sensitivity(y: np.ndarray, score: np.ndarray, sensitivity: flo
     pos = np.sort(score[y == 1])
     if pos.size == 0:
         return float("inf")
-    k = int(np.floor((1 - sensitivity) * pos.size))
+    k = int(np.floor((1 - sensitivity) * pos.size + 1e-9))  # 1 - 0.8 is 0.19999...
     return float(pos[min(k, pos.size - 1)])
 
 
