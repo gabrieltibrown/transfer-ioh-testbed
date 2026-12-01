@@ -1,0 +1,154 @@
+{
+ "rule": {
+  "run_id": "parity-rule",
+  "git": "c8262235ff3648b7a192aa6ca057ea21d0be2656",
+  "model": {
+   "name": "rule",
+   "workers": 2,
+   "raw": "NIBP_SBP:1800000,NIBP_DBP:1800000,NIBP_MBP:1800000"
+  },
+  "cases": 2,
+  "duration_s": 900,
+  "predictions": 60,
+  "by_status": {
+   "ok": 60
+  },
+  "t_pipeline_s": {
+   "N": 60,
+   "p50": 1.2961004972457886,
+   "p90": 1.7387705087661742,
+   "p99": 1.8219436073303221,
+   "max": 1.828258991241455,
+   "mean": 1.3919427990913391
+  },
+  "service_ms_p50": 0.38922898238524795,
+  "service_ms_p99": 2.2217465183348377,
+  "queue_wait_ms_mean": 0.5777875582377116,
+  "queue_wait_ms_max": 2.6450157165527344,
+  "cpu_ms_mean": 0.4938208333333331,
+  "first_service_ms": 1.5733330219518393,
+  "load_s": 0.004192829132080078,
+  "request_bytes_mean": 427.85,
+  "request_bytes_per_case_per_s": 14.261666666666667,
+  "model_server_rss_mb": 116.6875,
+  "flink_state_bytes": 29670,
+  "flink_state_bytes_per_case": 14835.0,
+  "flink_tm_mem_peak_mb": 1615.62890625,
+  "kafka_mem_peak_mb": 1002.265625,
+  "progress_lag_p50_s_max_case": null
+ },
+ "gbm": {
+  "run_id": "parity-gbm",
+  "git": "ab8c70a5d82b13d22e06f7c8166a9ced458427ed",
+  "model": {
+   "name": "gbm",
+   "workers": 2,
+   "raw": "NIBP_SBP:1800000,NIBP_DBP:1800000,NIBP_MBP:1800000,HR:600000,SPO2:600000,PLETH_HR:600000,ETCO2:600000,RR:600000,BIS:600000,TV:600000,MV:600000,PEEP:600000,PIP:600000"
+  },
+  "cases": 2,
+  "duration_s": 900,
+  "predictions": 60,
+  "by_status": {
+   "ok": 60
+  },
+  "t_pipeline_s": {
+   "N": 60,
+   "p50": 2.0266627073287964,
+   "p90": 2.3818056344985963,
+   "p99": 3.1351566600799545,
+   "max": 3.3635480403900146,
+   "mean": 2.1353886008262633
+  },
+  "service_ms_p50": 157.87639599875547,
+  "service_ms_p99": 920.5146897194207,
+  "queue_wait_ms_mean": 2.9989401499430337,
+  "queue_wait_ms_max": 18.265962600708008,
+  "cpu_ms_mean": 78.31709931666666,
+  "first_service_ms": 908.5622499987949,
+  "load_s": 2.149341106414795,
+  "request_bytes_mean": 29509.466666666667,
+  "request_bytes_per_case_per_s": 983.6488888888889,
+  "model_server_rss_mb": 186.859375,
+  "flink_state_bytes": 202552,
+  "flink_state_bytes_per_case": 101276.0,
+  "flink_tm_mem_peak_mb": 1482.07421875,
+  "kafka_mem_peak_mb": 915.93359375,
+  "progress_lag_p50_s_max_case": null
+ },
+ "cnn": {
+  "run_id": "parity-cnn",
+  "git": "ab8c70a5d82b13d22e06f7c8166a9ced458427ed",
+  "model": {
+   "name": "cnn",
+   "workers": 2,
+   "raw": "NIBP_SBP:1800000,NIBP_DBP:1800000,NIBP_MBP:1800000,ECG_II:60000,PLETH:60000"
+  },
+  "cases": 2,
+  "duration_s": 900,
+  "predictions": 58,
+  "by_status": {
+   "ok": 58
+  },
+  "t_pipeline_s": {
+   "N": 58,
+   "p50": 1.8525410890579224,
+   "p90": 1.9593649625778198,
+   "p99": 2.0184758639335634,
+   "max": 2.0186080932617188,
+   "mean": 1.8461747416134537
+  },
+  "service_ms_p50": 14.79143749747891,
+  "service_ms_p99": 66.65473050205037,
+  "queue_wait_ms_mean": 32.49886940265524,
+  "queue_wait_ms_max": 49.649953842163086,
+  "cpu_ms_mean": 6.719857793103447,
+  "first_service_ms": 36.502125003607944,
+  "load_s": 2.030991315841675,
+  "request_bytes_mean": 747366.3448275862,
+  "request_bytes_per_case_per_s": 24912.211494252875,
+  "model_server_rss_mb": 324.921875,
+  "flink_state_bytes": 529196,
+  "flink_state_bytes_per_case": 264598.0,
+  "flink_tm_mem_peak_mb": 1572.73046875,
+  "kafka_mem_peak_mb": 948.30859375,
+  "progress_lag_p50_s_max_case": null
+ },
+ "gbm_4cases": {
+  "run_id": "conc4-gbm",
+  "git": "b2eb04957766c3c75dc4b11df81674a12a642a27",
+  "model": {
+   "name": "gbm",
+   "workers": 2,
+   "raw": "NIBP_SBP:1800000,NIBP_DBP:1800000,NIBP_MBP:1800000,HR:600000,SPO2:600000,PLETH_HR:600000,ETCO2:600000,RR:600000,BIS:600000,TV:600000,MV:600000,PEEP:600000,PIP:600000"
+  },
+  "cases": 4,
+  "duration_s": 900,
+  "predictions": 120,
+  "by_status": {
+   "ok": 120
+  },
+  "t_pipeline_s": {
+   "N": 120,
+   "p50": 2.1678792238235474,
+   "p90": 2.3857208728790287,
+   "p99": 2.554300458431244,
+   "max": 2.72002911567688,
+   "mean": 2.101286409298579
+  },
+  "service_ms_p50": 138.63814549404196,
+  "service_ms_p99": 422.24528645834687,
+  "queue_wait_ms_mean": 81.32996360460918,
+  "queue_wait_ms_max": 297.20187187194824,
+  "cpu_ms_mean": 64.89199199166667,
+  "first_service_ms": 291.7676249926444,
+  "load_s": 9.283911943435669,
+  "request_bytes_mean": 26417.741666666665,
+  "request_bytes_per_case_per_s": 880.5913888888888,
+  "model_server_rss_mb": 194.84375,
+  "flink_state_bytes": 363901,
+  "flink_state_bytes_per_case": 90975.25,
+  "flink_tm_mem_peak_mb": 1669.23828125,
+  "kafka_mem_peak_mb": 1047.30078125,
+  "progress_lag_p50_s_max_case": null
+ }
+}
