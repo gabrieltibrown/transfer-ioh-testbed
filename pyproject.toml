@@ -35,6 +35,8 @@ ioh-tier3 = "ioh_testbed.models.cnn:main"
 ioh-model = "ioh_testbed.inference.model_server:main"
 ioh-parity = "ioh_testbed.models.parity:main"
 ioh-exp = "ioh_testbed.models.experiments:main"
+ioh-seq = "ioh_testbed.models.seq:main"
+ioh-labels-art = "ioh_testbed.models.labels_art:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.6", "httpx>=0.27"]

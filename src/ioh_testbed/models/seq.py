@@ -1,0 +1,469 @@
+"""Sequence models over the whole case: can deep learning beat gradient boosting?
+
+Gradient boosting sees about 90 hand-made summaries of the last 10-30 minutes.
+These models see the case from the recording start as a sequence of 30 s
+steps, one per prediction grid time, and carry a state forward (GRU) or look
+back through dilated causal convolutions (TCN). Each step summarises its bin
+(t - 30 s, t]:
+
+- each numeric track: last value carried forward, bin min and max, whether it
+  was observed in the bin, minutes since its last observation
+- cuff: whether a reading arrived in the bin, its SBP/DBP/MAP, the last
+  reading carried forward, minutes since it
+- minutes since the recording start and since intubation
+- static patient data (age, sex, BMI, ASA, emergency, department)
+
+Everything at step t uses observations at or before t only; the labels look
+at readings after t, so nothing leaks. The networks are causal: a step never
+sees later steps. Normalisation statistics come from training patients only.
+
+Training signals: the K1 labels at every labelled step (optionally only the
+valid ones), plus optional auxiliary regression targets that every cuff
+reading provides: the MAP of the next reading and the lowest MAP in the next
+10 minutes. Selection uses the mean validation AUPRC over the three horizons.
+
+    uv run ioh-seq prepare                    # per-case step arrays (level A)
+    uv run ioh-seq baseline                   # gradient boosting on the same validation points
+    uv run ioh-seq run --only gru_base        # experiments -> results/models/seq/runs.jsonl
+    uv run ioh-seq summary
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.metrics import average_precision_score
+from torch import nn
+
+from ioh_testbed.models.features import RANGES, static_features
+from ioh_testbed.models.labels import HORIZONS_S, clean_readings
+
+STEP_S = 30.0
+HK = [int(h) for h in HORIZONS_S]
+OUT = Path("results/models/seq")
+
+
+# ------------------------------------------------------------------ prepare
+
+def _bin_numeric(t: np.ndarray, v: np.ndarray, steps: np.ndarray) -> np.ndarray:
+    """(n_steps, 5): last value carried forward, bin min, bin max, observed in
+    bin, minutes since the last observation. NaN where not yet observed."""
+    out = np.full((steps.size, 5), np.nan, np.float32)
+    out[:, 3] = 0.0
+    if t.size == 0:
+        return out
+    # bin k covers (steps[k] - STEP_S, steps[k]]
+    hi = np.searchsorted(t, steps, side="right")
+    lo = np.searchsorted(t, steps - STEP_S, side="right")
+    seen = hi > 0
+    out[seen, 0] = v[hi[seen] - 1]
+    out[seen, 4] = np.minimum((steps[seen] - t[hi[seen] - 1]) / 60.0, 30.0)
+    has = hi > lo
+    out[has, 3] = 1.0
+    if has.any():
+        # bins are contiguous, so the segments between successive non-empty
+        # bins' starts are exactly [lo, hi); cut v after the last one
+        starts = lo[has]
+        v2 = v[:hi[has][-1]]
+        out[has, 1] = np.minimum.reduceat(v2, starts)
+        out[has, 2] = np.maximum.reduceat(v2, starts)
+    return out
+
+
+def case_steps(z, case: dict, t_intubation: float, t_last: float, numeric_labels: list[str]):
+    steps = np.arange(STEP_S, t_last + 1e-6, STEP_S)
+    cols, names = [], []
+    for lb in numeric_labels:
+        lo, hi = RANGES.get(lb, (-np.inf, np.inf))
+        if f"num__{lb}_t" in z.files:
+            t, v = z[f"num__{lb}_t"].astype(float), z[f"num__{lb}_v"].astype(float)
+            ok = np.isfinite(v) & (v >= lo) & (v <= hi)
+            o = np.argsort(t[ok], kind="stable")
+            t, v = t[ok][o], v[ok][o]
+        else:
+            t = v = np.empty(0)
+        cols.append(_bin_numeric(t, v, steps))
+        names += [f"{lb}_{s}" for s in ("last", "min", "max", "obs", "since")]
+    r = clean_readings(z["nibp_t"], z["nibp_sbp"], z["nibp_dbp"], z["nibp_map"])
+    cuff = np.full((steps.size, 9), np.nan, np.float32)
+    hi = np.searchsorted(r.t, steps, side="right")
+    lo = np.searchsorted(r.t, steps - STEP_S, side="right")
+    seen = hi > 0
+    j = hi[seen] - 1
+    cuff[seen, 0], cuff[seen, 1], cuff[seen, 2] = r.sbp[j], r.dbp[j], r.map[j]
+    cuff[seen, 3] = np.minimum((steps[seen] - r.t[j]) / 60.0, 60.0)
+    new = hi > lo
+    cuff[:, 4] = new
+    cuff[new, 5], cuff[new, 6], cuff[new, 7] = r.sbp[hi[new] - 1], r.dbp[hi[new] - 1], r.map[hi[new] - 1]
+    cuff[:, 8] = np.cumsum(new)  # readings so far
+    cols.append(cuff)
+    names += ["cuff_sbp", "cuff_dbp", "cuff_map", "cuff_since", "cuff_new", "cuff_new_sbp", "cuff_new_dbp",
+              "cuff_new_map", "cuff_count"]
+    tm = np.stack([steps / 3600.0, np.maximum(steps - t_intubation, 0) / 3600.0,
+                   (steps >= t_intubation).astype(float)], axis=1).astype(np.float32)
+    cols.append(tm)
+    names += ["hours_since_start", "hours_since_intubation", "intubated"]
+    st = static_features(case)
+    cols.append(np.tile(np.array(list(st.values()), np.float32), (steps.size, 1)))
+    names += list(st)
+    # auxiliary targets: MAP of the next reading within 15 min, lowest MAP within 10 min
+    aux = np.full((steps.size, 2), np.nan, np.float32)
+    nxt = np.searchsorted(r.t, steps, side="right")
+    ok = (nxt < r.t.size)
+    ok[ok] &= r.t[nxt[ok]] - steps[ok] <= 900
+    aux[ok, 0] = r.map[nxt[ok]]
+    end = np.searchsorted(r.t, steps + 600, side="right")
+    for k in np.flatnonzero(end > nxt):
+        aux[k, 1] = r.map[nxt[k]:end[k]].min()
+    return steps, np.concatenate(cols, axis=1), names, aux
+
+
+def prepare(data: Path, samples: Path, split: Path, out: Path, numeric_labels: list[str]) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    s = pd.read_parquet(samples)
+    sp = json.loads(split.read_text())
+    part = {c: k for k in ("train", "val", "test") for c in sp[k]}
+    index = {c["caseid"]: c for c in json.loads((data / "index.json").read_text())["cases"]}
+    cases, X, A, Y, V, G, names = [], [], [], [], [], [], None
+    t0 = time.time()
+    for caseid, g in s.groupby("caseid"):
+        with np.load(data / f"{caseid}.npz") as z:
+            steps, x, names, aux = case_steps(z, index[int(caseid)], float(g["t_intubation"].iloc[0]),
+                                              float(g["t"].max()), numeric_labels)
+        k = np.rint(g["t"].to_numpy() / STEP_S).astype(int) - 1
+        y = np.full((steps.size, len(HK)), -1, np.int8)
+        valid = np.zeros(steps.size, bool)
+        gt75 = np.zeros(steps.size, bool)
+        y[k] = g[[f"y_{h}" for h in HK]].to_numpy()
+        valid[k] = g["valid"].to_numpy()
+        gt75[k] = g["last_map_gt75"].to_numpy()
+        cases.append({"caseid": int(caseid), "part": part[int(caseid)], "n": int(steps.size)})
+        X.append(x)
+        A.append(aux)
+        Y.append(y)
+        V.append(valid)
+        G.append(gt75)
+    np.savez(out / "steps.npz", X=np.concatenate(X), A=np.concatenate(A), Y=np.concatenate(Y),
+             V=np.concatenate(V), G=np.concatenate(G))
+    (out / "steps.json").write_text(json.dumps({"names": names, "cases": cases}))
+    print(f"prepared {len(cases)} cases, {sum(c['n'] for c in cases)} steps, {len(names)} inputs "
+          f"in {time.time() - t0:.0f} s")
+
+
+# ------------------------------------------------------------------ data
+
+class SeqData:
+    def __init__(self, root: Path):
+        meta = json.loads((root / "steps.json").read_text())
+        z = np.load(root / "steps.npz")
+        self.names, self.cases = meta["names"], meta["cases"]
+        off = np.concatenate([[0], np.cumsum([c["n"] for c in self.cases])])
+        self.sl = [slice(off[i], off[i + 1]) for i in range(len(self.cases))]
+        X = z["X"].astype(np.float64)
+        tr = np.concatenate([np.arange(s.start, s.stop) for c, s in zip(self.cases, self.sl) if c["part"] == "train"])
+        mu, sd = np.nanmean(X[tr], axis=0), np.nanstd(X[tr], axis=0)
+        sd[~np.isfinite(sd) | (sd < 1e-9)] = 1.0
+        mu[~np.isfinite(mu)] = 0.0
+        miss = ~np.isfinite(X)
+        Z = np.clip(np.nan_to_num((X - mu) / sd, nan=0.0), -8, 8)
+        # a missing-value flag per input that is ever missing
+        mcols = np.flatnonzero(miss[tr].any(axis=0))
+        self.X = np.concatenate([Z, miss[:, mcols]], axis=1).astype(np.float32)
+        self.A = ((z["A"] - 80.0) / 15.0).astype(np.float32)
+        self.Y, self.V, self.G = z["Y"].astype(np.float32), z["V"], z["G"]
+
+    def ids(self, part: str) -> list[int]:
+        return [i for i, c in enumerate(self.cases) if c["part"] == part]
+
+
+# ------------------------------------------------------------------ models
+
+class GRUNet(nn.Module):
+    def __init__(self, n_in: int, hidden: int, layers: int = 1, dropout: float = 0.2, n_aux: int = 2):
+        super().__init__()
+        self.inp = nn.Sequential(nn.Linear(n_in, hidden), nn.ReLU(), nn.Dropout(dropout))
+        self.rnn = nn.GRU(hidden, hidden, num_layers=layers, batch_first=True,
+                          dropout=dropout if layers > 1 else 0.0)
+        self.drop = nn.Dropout(dropout)
+        self.cls = nn.Linear(hidden, len(HK))
+        self.reg = nn.Linear(hidden, n_aux)
+
+    def forward(self, x):
+        h, _ = self.rnn(self.inp(x))
+        h = self.drop(h)
+        return self.cls(h), self.reg(h)
+
+
+class CausalConv(nn.Module):
+    def __init__(self, c: int, dilation: int, k: int = 3, dropout: float = 0.2):
+        super().__init__()
+        self.pad = (k - 1) * dilation
+        self.conv = nn.Conv1d(c, c, k, dilation=dilation)
+        self.act = nn.Sequential(nn.ReLU(), nn.Dropout(dropout))
+
+    def forward(self, x):  # (B, C, T)
+        return x + self.act(self.conv(nn.functional.pad(x, (self.pad, 0))))
+
+
+class TCNNet(nn.Module):
+    """Dilated causal convolutions: receptive field 2 * (1 + 2 + ... + 2^(L-1))
+    steps; with 7 layers about 4 hours."""
+
+    def __init__(self, n_in: int, hidden: int, layers: int = 7, dropout: float = 0.2, n_aux: int = 2):
+        super().__init__()
+        self.inp = nn.Conv1d(n_in, hidden, 1)
+        self.blocks = nn.Sequential(*[CausalConv(hidden, 2 ** i, dropout=dropout) for i in range(layers)])
+        self.cls = nn.Linear(hidden, len(HK))
+        self.reg = nn.Linear(hidden, n_aux)
+
+    def forward(self, x):
+        h = self.blocks(self.inp(x.transpose(1, 2))).transpose(1, 2)
+        return self.cls(h), self.reg(h)
+
+
+class StepNet(nn.Module):
+    """No memory: the same inputs, one step at a time (control for the
+    recurrence)."""
+
+    def __init__(self, n_in: int, hidden: int, dropout: float = 0.2, n_aux: int = 2):
+        super().__init__()
+        self.body = nn.Sequential(nn.Linear(n_in, hidden), nn.ReLU(), nn.Dropout(dropout),
+                                  nn.Linear(hidden, hidden), nn.ReLU(), nn.Dropout(dropout))
+        self.cls = nn.Linear(hidden, len(HK))
+        self.reg = nn.Linear(hidden, n_aux)
+
+    def forward(self, x):
+        h = self.body(x)
+        return self.cls(h), self.reg(h)
+
+
+def _aps(y, p, mask):
+    out = {}
+    for k, h in enumerate(HK):
+        m = mask & (y[:, k] >= 0)
+        out[h] = float(average_precision_score(y[m, k], p[m, k])) if m.any() and y[m, k].max() > 0 else None
+    return out
+
+
+def build_model(cfg: dict, n_in: int) -> nn.Module:
+    kind, hidden, drop = cfg.get("model", "gru"), cfg.get("hidden", 64), cfg.get("dropout", 0.2)
+    if kind == "gru":
+        return GRUNet(n_in, hidden, cfg.get("layers", 1), drop)
+    if kind == "tcn":
+        return TCNNet(n_in, hidden, cfg.get("layers", 7), drop)
+    return StepNet(n_in, hidden, drop)
+
+
+def predict(model, d: SeqData, ids: list[int], device) -> np.ndarray:
+    """Probabilities for every step of the given cases, concatenated in order."""
+    model.eval()
+    out = []
+    with torch.no_grad():
+        for i in ids:
+            x = torch.from_numpy(d.X[d.sl[i]][None]).to(device)
+            out.append(torch.sigmoid(model(x)[0])[0].cpu().numpy())
+    return np.concatenate(out)
+
+
+def rows(d: SeqData, ids: list[int]) -> np.ndarray:
+    return np.concatenate([np.arange(d.sl[i].start, d.sl[i].stop) for i in ids])
+
+
+def train(d: SeqData, cfg: dict, seed: int, device) -> dict:
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    tr, va = d.ids("train"), d.ids("val")
+    model = build_model(cfg, d.X.shape[1]).to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=cfg.get("lr", 1e-3), weight_decay=cfg.get("wd", 1e-3))
+    lam = cfg.get("aux", 0.0)
+    only_valid = cfg.get("train_on", "valid") == "valid"
+    bs = cfg.get("batch", 8)
+    vr = rows(d, va)
+
+    def batch(ids):
+        L = max(d.sl[i].stop - d.sl[i].start for i in ids)
+        x = np.zeros((len(ids), L, d.X.shape[1]), np.float32)
+        y = np.full((len(ids), L, len(HK)), -1.0, np.float32)
+        a = np.full((len(ids), L, 2), np.nan, np.float32)
+        for j, i in enumerate(ids):
+            s = d.sl[i]
+            n = s.stop - s.start
+            x[j, :n], a[j, :n] = d.X[s], d.A[s]
+            yy = d.Y[s].copy()
+            if only_valid:
+                yy[~d.V[s]] = -1
+            y[j, :n] = yy
+        return (torch.from_numpy(x).to(device), torch.from_numpy(y).to(device), torch.from_numpy(a).to(device))
+
+    best, best_state, wait, hist = -1.0, None, 0, []
+    t0 = time.time()
+    for ep in range(cfg.get("epochs", 60)):
+        model.train()
+        order = rng.permutation(len(tr))
+        losses = []
+        for k in range(0, order.size, bs):
+            x, y, a = batch([tr[i] for i in order[k:k + bs]])
+            logit, reg = model(x)
+            m = (y >= 0).float()
+            loss = (nn.functional.binary_cross_entropy_with_logits(logit, y.clamp(min=0), reduction="none") * m).sum() / m.sum().clamp(min=1)
+            if lam > 0:
+                am = torch.isfinite(a)
+                if am.any():
+                    loss = loss + lam * nn.functional.smooth_l1_loss(reg[am], a[am])
+            opt.zero_grad()
+            loss.backward()
+            nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            opt.step()
+            losses.append(loss.item())
+        pv = predict(model, d, va, device)
+        ap = _aps(d.Y[vr], pv, d.V[vr])
+        score = float(np.mean([ap[h] for h in HK]))
+        hist.append({"epoch": ep, "loss": float(np.mean(losses)), "val_mean": score, **{f"val_{h}": ap[h] for h in HK}})
+        if score > best:
+            best, wait = score, 0
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        else:
+            wait += 1
+            if wait >= cfg.get("patience", 6):
+                break
+    model.load_state_dict(best_state)
+    pv = predict(model, d, va, device)
+    probe = list(rng.choice(tr, size=min(120, len(tr)), replace=False))
+    trr = rows(d, probe)
+    pt = predict(model, d, probe, device)
+    return {"val_auprc": _aps(d.Y[vr], pv, d.V[vr]), "val_auprc_gt75": _aps(d.Y[vr], pv, d.V[vr] & d.G[vr]),
+            "train_auprc": _aps(d.Y[trr], pt, d.V[trr]), "epochs": len(hist), "history": hist,
+            "seconds": time.time() - t0, "params": int(sum(p.numel() for p in model.parameters())),
+            "state": best_state, "val_pred": pv}
+
+
+# ------------------------------------------------------------------ baseline on the same points
+
+GBM = {"learning_rate": 0.05, "max_leaf_nodes": 15, "max_iter": 200, "min_samples_leaf": 100,
+       "l2_regularization": 1.0}
+
+
+def gbm_step_baseline(d: SeqData, seed: int = 0) -> dict:
+    """Gradient boosting on the step inputs at valid points (a check that the
+    step summaries are not simply weaker than the tier 2 features)."""
+    tr, va = rows(d, d.ids("train")), rows(d, d.ids("val"))
+    tr = tr[d.V[tr]]
+    pv = np.zeros((va.size, len(HK)), np.float32)
+    for k in range(len(HK)):
+        m = d.Y[tr, k] >= 0
+        model = HistGradientBoostingClassifier(**GBM, random_state=seed).fit(d.X[tr[m]], d.Y[tr[m], k])
+        pv[:, k] = model.predict_proba(d.X[va])[:, 1]
+    return {"val_auprc": _aps(d.Y[va], pv, d.V[va]), "val_auprc_gt75": _aps(d.Y[va], pv, d.V[va] & d.G[va])}
+
+
+def gbm_tier2_baseline(samples: Path, features: Path, split: Path, seed: int = 0) -> dict:
+    """The sprint 07-08 tier 2 model (all features, selected settings) scored
+    on validation, for the same points as the sequence models."""
+    s = pd.read_parquet(samples)
+    s = s[s["valid"]]
+    X = pd.read_parquet(features).loc[s.index]
+    sp = json.loads(split.read_text())
+    part = s["caseid"].map({c: k for k in ("train", "val", "test") for c in sp[k]}).to_numpy()
+    Y = s[[f"y_{h}" for h in HK]].to_numpy()
+    tr, va = np.flatnonzero(part == "train"), np.flatnonzero(part == "val")
+    pv = np.zeros((va.size, len(HK)))
+    for k in range(len(HK)):
+        m = Y[tr, k] >= 0
+        model = HistGradientBoostingClassifier(**GBM, random_state=seed).fit(X.iloc[tr[m]], Y[tr[m], k])
+        pv[:, k] = model.predict_proba(X.iloc[va])[:, 1]
+    all_ = np.ones(va.size, bool)
+    return {"val_auprc": _aps(Y[va], pv, all_), "val_auprc_gt75": _aps(Y[va], pv, s["last_map_gt75"].to_numpy()[va])}
+
+
+# ------------------------------------------------------------------ experiments
+
+SEEDS = (0, 1, 2)
+EXPERIMENTS: list[dict] = [
+    {"id": "step_base", "model": "step", "hidden": 128, "note": "no memory, same inputs"},
+    {"id": "gru_base", "model": "gru", "hidden": 64},
+    {"id": "gru_aux", "model": "gru", "hidden": 64, "aux": 0.5, "note": "plus next-reading MAP targets"},
+    {"id": "gru_all", "model": "gru", "hidden": 64, "aux": 0.5, "train_on": "all",
+     "note": "also learn from labelled steps that are not valid for evaluation"},
+    {"id": "gru_big", "model": "gru", "hidden": 128, "layers": 2, "aux": 0.5, "train_on": "all"},
+    {"id": "tcn_aux", "model": "tcn", "hidden": 64, "aux": 0.5, "train_on": "all"},
+]
+
+
+def run(root: Path, only: set[str] | None, out: Path, seeds=SEEDS) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    device = torch.device("cpu")  # small sequences: CPU is as fast as MPS and leaves memory free
+    d = SeqData(root)
+    log = out / "runs.jsonl"
+    done = {(r["id"], r["seed"]) for r in map(json.loads, log.read_text().splitlines())} if log.exists() else set()
+    from ioh_testbed.benchmark.stamp import git_provenance
+    git = git_provenance()["commit"]
+    for cfg in EXPERIMENTS:
+        if only and cfg["id"] not in only:
+            continue
+        for seed in cfg.get("seeds", seeds):
+            if (cfg["id"], seed) in done:
+                continue
+            print(f"{cfg['id']} seed {seed} ...", flush=True)
+            r = train(d, cfg, seed, device)
+            torch.save(r.pop("state"), out / f"{cfg['id']}_s{seed}.pt")
+            np.save(out / f"{cfg['id']}_s{seed}_val.npy", r.pop("val_pred"))
+            r.update({"id": cfg["id"], "seed": seed, "config": cfg, "git": git, "data": str(root)})
+            with log.open("a") as f:
+                f.write(json.dumps(r, default=float) + "\n")
+            v = r["val_auprc"]
+            print(f"  val AUPRC {v[150]:.3f} / {v[300]:.3f} / {v[600]:.3f}, >75 {r['val_auprc_gt75'][300]:.3f}, "
+                  f"train {r['train_auprc'][300]:.3f}, {r['epochs']} ep ({r['seconds']:.0f} s)", flush=True)
+
+
+def summary(out: Path) -> pd.DataFrame:
+    recs = []
+    for r in map(json.loads, (out / "runs.jsonl").read_text().splitlines()):
+        recs.append({"id": r["id"], "seed": r["seed"], **{f"val_{h}": r["val_auprc"][str(h)] for h in HK},
+                     "gt75": r["val_auprc_gt75"]["300"], "train_300": r["train_auprc"]["300"],
+                     "epochs": r.get("epochs"), "minutes": r["seconds"] / 60})
+    df = pd.DataFrame(recs)
+    df["val_mean"] = df[[f"val_{h}" for h in HK]].mean(axis=1)
+    return df.groupby("id", sort=False).agg(
+        n=("seed", "size"), val_150=("val_150", "mean"), val_300=("val_300", "mean"), val_600=("val_600", "mean"),
+        val_mean=("val_mean", "mean"), sd_mean=("val_mean", "std"), gt75=("gt75", "mean"),
+        train_300=("train_300", "mean"), epochs=("epochs", "mean"), minutes=("minutes", "mean")).round(3)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="ioh-seq", description=__doc__.split("\n\n")[0])
+    ap.add_argument("cmd", choices=("prepare", "baseline", "run", "summary"))
+    ap.add_argument("--data", type=Path, default=Path("data/models"))
+    ap.add_argument("--samples", type=Path, default=Path("data/models/samples.parquet"))
+    ap.add_argument("--split", type=Path, default=Path("sprints/07-08_models/split.json"))
+    ap.add_argument("--root", type=Path, default=Path("data/models/seq"), help="prepared step arrays")
+    ap.add_argument("--numerics", default=",".join(RANGES), help="numeric track labels to use")
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--only", default="")
+    args = ap.parse_args(argv)
+    if args.cmd == "prepare":
+        prepare(args.data, args.samples, args.split, args.root, args.numerics.split(","))
+    elif args.cmd == "baseline":
+        d = SeqData(args.root)
+        res = {"gbm_on_step_inputs": gbm_step_baseline(d)}
+        tier2 = args.data / "features_tier2.parquet"
+        if tier2.exists():
+            res["gbm_tier2"] = gbm_tier2_baseline(args.samples, tier2, args.split)
+        args.out.mkdir(parents=True, exist_ok=True)
+        (args.out / "baseline.json").write_text(json.dumps(res, indent=1))
+        print(json.dumps(res, indent=1))
+    elif args.cmd == "run":
+        run(args.root, set(filter(None, args.only.split(","))) or None, args.out)
+    else:
+        print(summary(args.out).to_string())
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
