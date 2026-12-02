@@ -217,8 +217,21 @@ class SeqData:
 # ------------------------------------------------------------------ models
 
 class GRUNet(nn.Module):
-    def __init__(self, n_in: int, hidden: int, layers: int = 1, dropout: float = 0.2, n_aux: int = 2):
+    """``static`` (column indices of the patient data) with ``static_mode``:
+    "step" feeds them at every step like any input (default); "init" feeds
+    them only to a small network that sets the GRU's starting state; "both"
+    does both."""
+
+    def __init__(self, n_in: int, hidden: int, layers: int = 1, dropout: float = 0.2, n_aux: int = 2,
+                 static: list[int] | None = None, static_mode: str = "step"):
         super().__init__()
+        self.layers, self.hidden, self.mode = layers, hidden, static_mode if static else "step"
+        if self.mode != "step":
+            self.register_buffer("s_idx", torch.tensor(static, dtype=torch.long))
+            keep = [j for j in range(n_in) if j not in set(static)] if self.mode == "init" else list(range(n_in))
+            self.register_buffer("x_idx", torch.tensor(keep, dtype=torch.long))
+            self.init = nn.Sequential(nn.Linear(len(static), 64), nn.ReLU(), nn.Linear(64, layers * hidden), nn.Tanh())
+            n_in = len(keep)
         self.inp = nn.Sequential(nn.Linear(n_in, hidden), nn.ReLU(), nn.Dropout(dropout))
         self.rnn = nn.GRU(hidden, hidden, num_layers=layers, batch_first=True,
                           dropout=dropout if layers > 1 else 0.0)
@@ -227,7 +240,11 @@ class GRUNet(nn.Module):
         self.reg = nn.Linear(hidden, n_aux)
 
     def forward(self, x):
-        h, _ = self.rnn(self.inp(x))
+        if self.mode == "step":
+            h, _ = self.rnn(self.inp(x))
+        else:
+            h0 = self.init(x[:, 0, self.s_idx]).view(x.shape[0], self.layers, self.hidden).transpose(0, 1).contiguous()
+            h, _ = self.rnn(self.inp(x[..., self.x_idx]), h0)
         h = self.drop(h)
         return self.cls(h), self.reg(h)
 
@@ -283,10 +300,17 @@ def _aps(y, p, mask):
     return out
 
 
-def build_model(cfg: dict, n_in: int) -> nn.Module:
+def static_columns(d: SeqData) -> list[int]:
+    """Network-input columns holding patient data (values and their missing flags)."""
+    names = set(static_features({}))
+    cols = [j for j, n in enumerate(d.names) if n in names]
+    return cols + [len(d.names) + k for k, c in enumerate(d.mcols) if d.names[c] in names]
+
+
+def build_model(cfg: dict, n_in: int, static: list[int] | None = None) -> nn.Module:
     kind, hidden, drop = cfg.get("model", "gru"), cfg.get("hidden", 64), cfg.get("dropout", 0.2)
     if kind == "gru":
-        return GRUNet(n_in, hidden, cfg.get("layers", 1), drop)
+        return GRUNet(n_in, hidden, cfg.get("layers", 1), drop, static=static, static_mode=cfg.get("static", "step"))
     if kind == "tcn":
         return TCNNet(n_in, hidden, cfg.get("layers", 7), drop)
     return StepNet(n_in, hidden, drop)
@@ -311,7 +335,7 @@ def train(d: SeqData, cfg: dict, seed: int, device) -> dict:
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     tr, va = d.ids("train"), d.ids("val")
-    model = build_model(cfg, d.X.shape[1]).to(device)
+    model = build_model(cfg, d.X.shape[1], static_columns(d)).to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.get("lr", 1e-3), weight_decay=cfg.get("wd", 1e-3))
     lam = cfg.get("aux", 0.0)
     only_valid = cfg.get("train_on", "valid") == "valid"
@@ -599,6 +623,9 @@ EXPERIMENTS: list[dict] = [
      "extra": "data/models_b/seq_cuff_a", "note": "plus the arterial-line cohort's training patients, level-A inputs"},
     {"id": "gru_huge_more", "model": "gru", "hidden": 256, "layers": 2, "aux": 0.5, "dropout": 0.3,
      "extra": "data/models_b/seq_cuff_a"},
+    {"id": "gru_big_init", "model": "gru", "hidden": 128, "layers": 2, "aux": 0.5, "static": "init",
+     "note": "patient data only sets the starting state (compare gru_big_aux: patient data at every step)"},
+    {"id": "gru_big_initstep", "model": "gru", "hidden": 128, "layers": 2, "aux": 0.5, "static": "both"},
     {"id": "gru_big_more_t2", "model": "gru", "hidden": 128, "layers": 2, "aux": 0.5,
      "extra": "data/models_b/seq_cuff_a_t2", "note": "hybrid (tier 2 features at every step) plus the extra patients; run on seq_t2"},
 ]

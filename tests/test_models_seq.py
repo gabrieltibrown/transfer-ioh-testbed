@@ -63,7 +63,7 @@ def test_aux_targets_are_the_next_reading():
 
 def test_networks_are_causal():
     torch.manual_seed(0)
-    for net in (GRUNet(4, 8), TCNNet(4, 8, layers=3)):
+    for net in (GRUNet(4, 8), GRUNet(4, 8, static=[3], static_mode="init"), TCNNet(4, 8, layers=3)):
         net.eval()
         x = torch.randn(1, 50, 4)
         y = x.clone()
