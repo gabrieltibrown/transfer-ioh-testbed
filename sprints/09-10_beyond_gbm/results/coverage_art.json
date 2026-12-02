@@ -1,0 +1,67 @@
+{
+ "git": {
+  "commit": "f380b96aea5f4f2a02a7872dbab5fa6af8e1dc0f",
+  "describe": "sprint/07-08-6-gf380b96-dirty",
+  "branch": "exp/seq-models",
+  "dirty": true
+ },
+ "split": {
+  "path": "sprints/09-10_beyond_gbm/split_b.json",
+  "sha256": "991c1fbb30ccd2aeb6b5f5bfdee5771a6211b7894013c6db504c78262facc993",
+  "bytes": 6978
+ },
+ "cases": 800,
+ "excluded": {},
+ "grid_points": 345684,
+ "valid_points": 314513,
+ "by_split": {
+  "test": {
+   "cases": 143,
+   "valid_points": 56884,
+   "h150": {
+    "labelled": 56584,
+    "positive_rate": 0.0415
+   },
+   "h300": {
+    "labelled": 56337,
+    "positive_rate": 0.0752
+   },
+   "h600": {
+    "labelled": 55632,
+    "positive_rate": 0.1294
+   }
+  },
+  "train": {
+   "cases": 484,
+   "valid_points": 189005,
+   "h150": {
+    "labelled": 187845,
+    "positive_rate": 0.0414
+   },
+   "h300": {
+    "labelled": 187024,
+    "positive_rate": 0.0739
+   },
+   "h600": {
+    "labelled": 184916,
+    "positive_rate": 0.1259
+   }
+  },
+  "val": {
+   "cases": 173,
+   "valid_points": 68624,
+   "h150": {
+    "labelled": 68236,
+    "positive_rate": 0.0426
+   },
+   "h300": {
+    "labelled": 67944,
+    "positive_rate": 0.0785
+   },
+   "h600": {
+    "labelled": 67140,
+    "positive_rate": 0.1371
+   }
+  }
+ }
+}
