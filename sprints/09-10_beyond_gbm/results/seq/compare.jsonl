@@ -1,0 +1,7 @@
+{"mean": {"diff": 0.0174, "ci95": [-0.0099, 0.0446], "p_le_0": 0.098}, "gt75_300": {"diff": -0.0433, "ci95": [-0.0903, 0.0074], "p_le_0": 0.951}, "exp": "gru_base", "ref": "gbm_tier2", "val_cases": 147, "n_boot": 1000}
+{"mean": {"diff": 0.0286, "ci95": [0.0021, 0.0527], "p_le_0": 0.014}, "gt75_300": {"diff": -0.0369, "ci95": [-0.0831, 0.0168], "p_le_0": 0.909}, "exp": "gru_big_aux", "ref": "gbm_tier2", "val_cases": 147, "n_boot": 1000}
+{"mean": {"diff": 0.0364, "ci95": [0.0084, 0.0631], "p_le_0": 0.004}, "gt75_300": {"diff": -0.0344, "ci95": [-0.0802, 0.016], "p_le_0": 0.884}, "exp": "gru_huge", "ref": "gbm_tier2", "val_cases": 147, "n_boot": 1000}
+{"mean": {"diff": 0.0383, "ci95": [0.0088, 0.0686], "p_le_0": 0.001}, "gt75_300": {"diff": 0.0013, "ci95": [-0.0535, 0.0629], "p_le_0": 0.456}, "exp": "gru_big_more", "ref": "gbm_tier2", "val_cases": 147, "n_boot": 1000}
+{"mean": {"diff": 0.0399, "ci95": [0.0131, 0.0664], "p_le_0": 0.001}, "gt75_300": {"diff": -0.0212, "ci95": [-0.0745, 0.033], "p_le_0": 0.752}, "exp": "gru_huge_more", "ref": "gbm_tier2", "val_cases": 147, "n_boot": 1000}
+{"mean": {"diff": 0.0265, "ci95": [-0.0009, 0.0556], "p_le_0": 0.029}, "gt75_300": {"diff": -0.0127, "ci95": [-0.0729, 0.0541], "p_le_0": 0.622}, "exp": "gru_big_more", "ref": "gbm_tier2_more", "val_cases": 147, "n_boot": 1000}
+{"mean": {"diff": 0.0281, "ci95": [0.0027, 0.0542], "p_le_0": 0.017}, "gt75_300": {"diff": -0.0352, "ci95": [-0.0898, 0.0257], "p_le_0": 0.863}, "exp": "gru_huge_more", "ref": "gbm_tier2_more", "val_cases": 147, "n_boot": 1000}
