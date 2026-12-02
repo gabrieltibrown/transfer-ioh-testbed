@@ -79,7 +79,8 @@ def _bin_numeric(t: np.ndarray, v: np.ndarray, steps: np.ndarray) -> np.ndarray:
     return out
 
 
-def case_steps(z, case: dict, t_intubation: float, t_last: float, numeric_labels: list[str]):
+def case_steps(z, case: dict, t_intubation: float, t_last: float, numeric_labels: list[str],
+               tier2: bool = False):
     steps = np.arange(STEP_S, t_last + 1e-6, STEP_S)
     cols, names = [], []
     for lb in numeric_labels:
@@ -112,6 +113,12 @@ def case_steps(z, case: dict, t_intubation: float, t_last: float, numeric_labels
                    (steps >= t_intubation).astype(float)], axis=1).astype(np.float32)
     cols.append(tm)
     names += ["hours_since_start", "hours_since_intubation", "intubated"]
+    if tier2:  # the gradient boosting inputs at every step (all from the past)
+        from ioh_testbed.models.features import NUMERIC_LABELS, case_features
+        nums = {lb: (z[f"num__{lb}_t"], z[f"num__{lb}_v"]) for lb in NUMERIC_LABELS if f"num__{lb}_t" in z.files}
+        f = case_features(steps, r, nums, case, t_intubation).drop(columns=list(static_features(case)))
+        cols.append(f.to_numpy(np.float32))
+        names += [f"t2_{c}" for c in f.columns]
     st = static_features(case)
     cols.append(np.tile(np.array(list(st.values()), np.float32), (steps.size, 1)))
     names += list(st)
@@ -127,7 +134,7 @@ def case_steps(z, case: dict, t_intubation: float, t_last: float, numeric_labels
     return steps, np.concatenate(cols, axis=1), names, aux
 
 
-def prepare(data: Path, samples: Path, split: Path, out: Path, numeric_labels: list[str]) -> None:
+def prepare(data: Path, samples: Path, split: Path, out: Path, numeric_labels: list[str], tier2: bool = False) -> None:
     out.mkdir(parents=True, exist_ok=True)
     s = pd.read_parquet(samples)
     sp = json.loads(split.read_text())
@@ -138,7 +145,7 @@ def prepare(data: Path, samples: Path, split: Path, out: Path, numeric_labels: l
     for caseid, g in s.groupby("caseid"):
         with np.load(data / f"{caseid}.npz") as z:
             steps, x, names, aux = case_steps(z, index[int(caseid)], float(g["t_intubation"].iloc[0]),
-                                              float(g["t"].max()), numeric_labels)
+                                              float(g["t"].max()), numeric_labels, tier2)
         k = np.rint(g["t"].to_numpy() / STEP_S).astype(int) - 1
         y = np.full((steps.size, len(HK)), -1, np.int8)
         valid = np.zeros(steps.size, bool)
@@ -478,6 +485,69 @@ def gbm_history_baseline(data: Path, samples: Path, split: Path, art: bool, d: S
     return res, keys, pv
 
 
+def gbm_more_baseline(samples: Path, features: Path, split: Path, extra_data: Path, extra_samples: Path,
+                      extra_split: Path, seed: int = 0):
+    """Tier 2 gradient boosting given the same extra training patients as the
+    ``*_more`` networks (the arterial-line cohort's training cases, level-A
+    features and cuff labels), so a gain from more data is not credited to
+    the network alone. Validation stays on this cohort."""
+    s = pd.read_parquet(samples)
+    s = s[s["valid"]]
+    X = pd.read_parquet(features).loc[s.index]
+    sp = json.loads(split.read_text())
+    part = s["caseid"].map({c: k for k in ("train", "val", "test") for c in sp[k]}).to_numpy()
+    es = pd.read_parquet(extra_samples)
+    es = es[es["valid"]]
+    esp = json.loads(extra_split.read_text())
+    es = es[es["caseid"].isin(set(esp["train"]))]
+    EX = history_features(extra_data, extra_samples, art=False).loc[es.index][X.columns]
+    Y = s[[f"y_{h}" for h in HK]].to_numpy()
+    EY = es[[f"y_{h}" for h in HK]].to_numpy()
+    tr, va = np.flatnonzero(part == "train"), np.flatnonzero(part == "val")
+    Xtr, Ytr = pd.concat([X.iloc[tr], EX], ignore_index=True), np.concatenate([Y[tr], EY])
+    pv = np.zeros((va.size, len(HK)))
+    for k in range(len(HK)):
+        m = Ytr[:, k] >= 0
+        model = HistGradientBoostingClassifier(**GBM, random_state=seed).fit(Xtr[m], Ytr[m, k])
+        pv[:, k] = model.predict_proba(X.iloc[va])[:, 1]
+    keys = s[["caseid", "t"]].to_numpy()[va]
+    res = {"val_auprc": _aps(Y[va], pv, np.ones(va.size, bool)),
+           "val_auprc_gt75": _aps(Y[va], pv, s["last_map_gt75"].to_numpy()[va]),
+           "train_cases": int(len(set(s["caseid"].to_numpy()[tr])) + es["caseid"].nunique())}
+    return res, keys, pv
+
+
+def compare(d: SeqData, out: Path, exp: str, ref: str, n_boot: int = 1000, seed: int = 0) -> dict:
+    """Paired patient bootstrap of the mean validation AUPRC difference between
+    an experiment's seed ensemble and a gradient-boosting reference
+    (``{ref}_val.npz``), on the points both score."""
+    va = rows(d, d.ids("val"))
+    p = np.mean([np.load(f) for f in sorted(out.glob(f"{exp}_s*_val.npy"))], axis=0)
+    g = np.load(out / f"{ref}_val.npz")
+    pos = {r: i for i, r in enumerate(va)}
+    idx = np.array([pos[r] for r in g["rows"]])
+    a, b, y, gt = p[idx], g["pv"], d.Y[g["rows"]], d.G[g["rows"]]
+    case_of = np.repeat(np.arange(len(d.cases)), [c["n"] for c in d.cases])[g["rows"]]
+    cases = np.unique(case_of)
+    members = [np.flatnonzero(case_of == c) for c in cases]
+    allm = np.ones(len(idx), bool)
+
+    def diff(sel, mask):
+        da, db = _aps(y[sel], a[sel], mask[sel]), _aps(y[sel], b[sel], mask[sel])
+        return np.mean(list(da.values())) - np.mean(list(db.values())), da[300] - db[300]
+
+    rng = np.random.default_rng(seed)
+    point = {"mean": diff(np.arange(len(idx)), allm)[0], "gt75_300": diff(np.arange(len(idx)), gt)[1]}
+    boot = {"mean": [], "gt75_300": []}
+    for _ in range(n_boot):
+        sel = np.concatenate([members[i] for i in rng.integers(0, len(cases), len(cases))])
+        boot["mean"].append(diff(sel, allm)[0])
+        boot["gt75_300"].append(diff(sel, gt)[1])
+    return {k: {"diff": round(float(point[k]), 4), "ci95": [round(float(np.nanpercentile(v, q)), 4) for q in (2.5, 97.5)],
+                "p_le_0": round(float(np.mean(np.array(v) <= 0)), 4)} for k, v in boot.items()} | {
+        "exp": exp, "ref": ref, "val_cases": len(cases), "n_boot": n_boot}
+
+
 def step_rows(d: SeqData, keys: np.ndarray) -> np.ndarray:
     """Step-array row of each (caseid, t)."""
     start = {c["caseid"]: s.start for c, s in zip(d.cases, d.sl)}
@@ -525,6 +595,8 @@ EXPERIMENTS: list[dict] = [
      "extra": "data/models_b/seq_cuff_a", "note": "plus the arterial-line cohort's training patients, level-A inputs"},
     {"id": "gru_huge_more", "model": "gru", "hidden": 256, "layers": 2, "aux": 0.5, "dropout": 0.3,
      "extra": "data/models_b/seq_cuff_a"},
+    {"id": "gru_big_more_t2", "model": "gru", "hidden": 128, "layers": 2, "aux": 0.5,
+     "extra": "data/models_b/seq_cuff_a_t2", "note": "hybrid (tier 2 features at every step) plus the extra patients; run on seq_t2"},
 ]
 
 
@@ -575,17 +647,21 @@ def summary(out: Path) -> pd.DataFrame:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ioh-seq", description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=("prepare", "baseline", "run", "summary", "ensemble"))
+    ap.add_argument("cmd", choices=("prepare", "baseline", "gbm-more", "compare", "run", "summary", "ensemble"))
     ap.add_argument("--data", type=Path, default=Path("data/models"))
     ap.add_argument("--samples", type=Path, default=Path("data/models/samples.parquet"))
     ap.add_argument("--split", type=Path, default=Path("sprints/07-08_models/split.json"))
     ap.add_argument("--root", type=Path, default=Path("data/models/seq"), help="prepared step arrays")
     ap.add_argument("--numerics", default=",".join(RANGES), help="numeric track labels to use")
+    ap.add_argument("--tier2", action="store_true", help="also give every step the tier 2 features")
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--only", default="")
+    ap.add_argument("--extra-data", type=Path, default=Path("data/models_b"))
+    ap.add_argument("--extra-split", type=Path, default=Path("sprints/09-10_beyond_gbm/split_b.json"))
+    ap.add_argument("--ref", default="gbm_tier2", help="compare: reference predictions {ref}_val.npz")
     args = ap.parse_args(argv)
     if args.cmd == "prepare":
-        prepare(args.data, args.samples, args.split, args.root, args.numerics.split(","))
+        prepare(args.data, args.samples, args.split, args.root, args.numerics.split(","), args.tier2)
     elif args.cmd == "baseline":
         d = SeqData(args.root)
         res = {**rule_baselines(d), "gbm_on_step_inputs": gbm_step_baseline(d)}
@@ -600,6 +676,20 @@ def main(argv=None) -> int:
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "baseline.json").write_text(json.dumps(res, indent=1))
         print(json.dumps(res, indent=1))
+    elif args.cmd == "gbm-more":
+        d = SeqData(args.root)
+        res, keys, pv = gbm_more_baseline(args.samples, args.data / "features_tier2.parquet", args.split,
+                                          args.extra_data, args.extra_data / "samples.parquet", args.extra_split)
+        np.savez(args.out / "gbm_tier2_more_val.npz", rows=step_rows(d, keys), pv=pv)
+        (args.out / "baseline_more.json").write_text(json.dumps(res, indent=1))
+        print(json.dumps(res, indent=1))
+    elif args.cmd == "compare":
+        d = SeqData(args.root)
+        res = [compare(d, args.out, e, args.ref) for e in args.only.split(",")]
+        with (args.out / "compare.jsonl").open("a") as f:
+            for r in res:
+                f.write(json.dumps(r) + "\n")
+                print(json.dumps(r))
     elif args.cmd == "run":
         run(args.root, set(filter(None, args.only.split(","))) or None, args.out)
     elif args.cmd == "ensemble":
