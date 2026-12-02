@@ -46,6 +46,8 @@ from ioh_testbed.models.features import RANGES, static_features
 from ioh_testbed.models.labels import HORIZONS_S, clean_readings
 
 STEP_S = 30.0
+# arterial-line numerics (level B), cleaned like the other tracks
+ART_RANGES = {"ART_MBP": (20, 200), "ART_SBP": (30, 300), "ART_DBP": (10, 200)}
 HK = [int(h) for h in HORIZONS_S]
 OUT = Path("results/models/seq")
 
@@ -81,7 +83,7 @@ def case_steps(z, case: dict, t_intubation: float, t_last: float, numeric_labels
     steps = np.arange(STEP_S, t_last + 1e-6, STEP_S)
     cols, names = [], []
     for lb in numeric_labels:
-        lo, hi = RANGES.get(lb, (-np.inf, np.inf))
+        lo, hi = {**RANGES, **ART_RANGES}[lb]
         if f"num__{lb}_t" in z.files:
             t, v = z[f"num__{lb}_t"].astype(float), z[f"num__{lb}_v"].astype(float)
             ok = np.isfinite(v) & (v >= lo) & (v <= hi)
@@ -160,14 +162,31 @@ def prepare(data: Path, samples: Path, split: Path, out: Path, numeric_labels: l
 # ------------------------------------------------------------------ data
 
 class SeqData:
-    def __init__(self, root: Path):
+    """Step arrays of one prepared cohort. ``extra`` adds the training cases
+    of a second cohort prepared with the same inputs (more training patients);
+    its validation and test cases are left out, and evaluation stays on this
+    cohort's validation patients. Normalisation uses this cohort's training
+    patients."""
+
+    def __init__(self, root: Path, extra: Path | None = None):
         meta = json.loads((root / "steps.json").read_text())
-        z = np.load(root / "steps.npz")
+        z = dict(np.load(root / "steps.npz"))
         self.names, self.cases = meta["names"], meta["cases"]
+        if extra is not None:
+            em = json.loads((extra / "steps.json").read_text())
+            if em["names"] != self.names:
+                raise SystemExit("extra cohort was prepared with different inputs")
+            ez = np.load(extra / "steps.npz")
+            eoff = np.concatenate([[0], np.cumsum([c["n"] for c in em["cases"]])])
+            keep = [i for i, c in enumerate(em["cases"]) if c["part"] == "train"]
+            idx = np.concatenate([np.arange(eoff[i], eoff[i + 1]) for i in keep])
+            z = {k: np.concatenate([v, ez[k][idx]]) for k, v in z.items()}
+            self.cases = self.cases + [{**em["cases"][i], "extra": True} for i in keep]
         off = np.concatenate([[0], np.cumsum([c["n"] for c in self.cases])])
         self.sl = [slice(off[i], off[i + 1]) for i in range(len(self.cases))]
         X = z["X"].astype(np.float64)
-        tr = np.concatenate([np.arange(s.start, s.stop) for c, s in zip(self.cases, self.sl) if c["part"] == "train"])
+        tr = np.concatenate([np.arange(s.start, s.stop) for c, s in zip(self.cases, self.sl)
+                             if c["part"] == "train" and not c.get("extra")])
         mu, sd = np.nanmean(X[tr], axis=0), np.nanstd(X[tr], axis=0)
         sd[~np.isfinite(sd) | (sd < 1e-9)] = 1.0
         mu[~np.isfinite(mu)] = 0.0
@@ -178,6 +197,7 @@ class SeqData:
         self.X = np.concatenate([Z, miss[:, mcols]], axis=1).astype(np.float32)
         self.A = ((z["A"] - 80.0) / 15.0).astype(np.float32)
         self.Y, self.V, self.G = z["Y"].astype(np.float32), z["V"], z["G"]
+        self.raw = {n: z["X"][:, j] for j, n in enumerate(self.names) if n in RULE_INPUTS}
 
     def ids(self, part: str) -> list[int]:
         return [i for i, c in enumerate(self.cases) if c["part"] == part]
@@ -350,6 +370,21 @@ GBM = {"learning_rate": 0.05, "max_leaf_nodes": 15, "max_iter": 200, "min_sample
        "l2_regularization": 1.0}
 
 
+RULE_INPUTS = ("cuff_map", "ART_MBP_last")
+
+
+def rule_baselines(d: SeqData) -> dict:
+    """Risk = minus the latest pressure (cuff reading, or arterial MAP when
+    the cohort has one); missing counts as lowest risk."""
+    va = rows(d, d.ids("val"))
+    out = {}
+    for name, x in d.raw.items():
+        score = -np.nan_to_num(x[va].astype(float), nan=1e3)
+        p = np.repeat(score[:, None], len(HK), axis=1)
+        out[f"rule_{name}"] = {"val_auprc": _aps(d.Y[va], p, d.V[va]), "val_auprc_gt75": _aps(d.Y[va], p, d.V[va] & d.G[va])}
+    return out
+
+
 def gbm_step_baseline(d: SeqData, seed: int = 0) -> dict:
     """Gradient boosting on the step inputs at valid points (a check that the
     step summaries are not simply weaker than the tier 2 features)."""
@@ -379,7 +414,98 @@ def gbm_tier2_baseline(samples: Path, features: Path, split: Path, seed: int = 0
         model = HistGradientBoostingClassifier(**GBM, random_state=seed).fit(X.iloc[tr[m]], Y[tr[m], k])
         pv[:, k] = model.predict_proba(X.iloc[va])[:, 1]
     all_ = np.ones(va.size, bool)
-    return {"val_auprc": _aps(Y[va], pv, all_), "val_auprc_gt75": _aps(Y[va], pv, s["last_map_gt75"].to_numpy()[va])}
+    keys = s[["caseid", "t"]].to_numpy()[va]
+    return ({"val_auprc": _aps(Y[va], pv, all_), "val_auprc_gt75": _aps(Y[va], pv, s["last_map_gt75"].to_numpy()[va])},
+            keys, pv)
+
+
+def history_features(data: Path, samples: Path, art: bool) -> pd.DataFrame:
+    """Tier 2 features at every valid point of a cohort; with ``art``, the same
+    10-minute window statistics for the arterial MAP, SBP and DBP plus their
+    30-minute mean and slope."""
+    from ioh_testbed.models.features import (
+        CUFF_LONG_S,
+        LOOKBACK_S,
+        NUMERIC_LABELS,
+        SHORT_S,
+        case_features,
+        last_value,
+        window_stats,
+    )
+
+    s = pd.read_parquet(samples)
+    s = s[s["valid"]]
+    index = {c["caseid"]: c for c in json.loads((data / "index.json").read_text())["cases"]}
+    parts = []
+    for caseid, g in s.groupby("caseid"):
+        with np.load(data / f"{caseid}.npz") as z:
+            nums = {lb: (z[f"num__{lb}_t"], z[f"num__{lb}_v"]) for lb in NUMERIC_LABELS if f"num__{lb}_t" in z.files}
+            r = clean_readings(z["nibp_t"], z["nibp_sbp"], z["nibp_dbp"], z["nibp_map"])
+            grid = g["t"].to_numpy()
+            f = case_features(grid, r, nums, index[int(caseid)], float(g["t_intubation"].iloc[0]))
+            if art:
+                for lb, (lo, hi) in ART_RANGES.items():
+                    t, v = z[f"num__{lb}_t"].astype(float), z[f"num__{lb}_v"].astype(float)
+                    ok = np.isfinite(v) & (v >= lo) & (v <= hi)
+                    t, v = t[ok], v[ok]
+                    w, sh, lg = (window_stats(t, v, grid, sp) for sp in (LOOKBACK_S, SHORT_S, CUFF_LONG_S))
+                    p = lb.lower()
+                    f[f"{p}_last"] = last_value(t, v, grid, SHORT_S)
+                    f[f"{p}_mean"], f[f"{p}_std"], f[f"{p}_slope"] = w["mean"], w["std"], w["slope"]
+                    f[f"{p}_delta"] = sh["mean"] - w["mean"]
+                    f[f"{p}_mean_30m"], f[f"{p}_slope_30m"] = lg["mean"], lg["slope"]
+        f.index = g.index
+        parts.append(f)
+    return pd.concat(parts)
+
+
+def gbm_history_baseline(data: Path, samples: Path, split: Path, art: bool, d: SeqData, seed: int = 0) -> dict:
+    s = pd.read_parquet(samples)
+    s = s[s["valid"]]
+    X = history_features(data, samples, art).loc[s.index]
+    sp = json.loads(split.read_text())
+    part = s["caseid"].map({c: k for k in ("train", "val", "test") for c in sp[k]}).to_numpy()
+    Y = s[[f"y_{h}" for h in HK]].to_numpy()
+    tr, va = np.flatnonzero(part == "train"), np.flatnonzero(part == "val")
+    pv = np.zeros((va.size, len(HK)))
+    for k in range(len(HK)):
+        m = Y[tr, k] >= 0
+        model = HistGradientBoostingClassifier(**GBM, random_state=seed).fit(X.iloc[tr[m]], Y[tr[m], k])
+        pv[:, k] = model.predict_proba(X.iloc[va])[:, 1]
+    keys = s[["caseid", "t"]].to_numpy()[va]
+    res = {"val_auprc": _aps(Y[va], pv, np.ones(va.size, bool)),
+           "val_auprc_gt75": _aps(Y[va], pv, s["last_map_gt75"].to_numpy()[va]), "n_features": X.shape[1]}
+    return res, keys, pv
+
+
+def step_rows(d: SeqData, keys: np.ndarray) -> np.ndarray:
+    """Step-array row of each (caseid, t)."""
+    start = {c["caseid"]: s.start for c, s in zip(d.cases, d.sl)}
+    return np.array([start[int(c)] + round(t / STEP_S) - 1 for c, t in keys])
+
+
+def ensembles(d: SeqData, out: Path, ids: list[str]) -> dict:
+    """Mean of the seeds per experiment, and a fixed 50/50 average with the
+    tier 2 gradient boosting where its validation predictions exist."""
+    va = rows(d, d.ids("val"))
+    res = {}
+    gb = out / "gbm_tier2_val.npz"
+    g = np.load(gb) if gb.exists() else None
+    for e in ids:
+        preds = [np.load(f) for f in sorted(out.glob(f"{e}_s*_val.npy"))]
+        if not preds:
+            continue
+        p = np.mean(preds, axis=0)
+        res[f"{e}_seeds"] = {"n": len(preds), "val_auprc": _aps(d.Y[va], p, d.V[va]),
+                             "val_auprc_gt75": _aps(d.Y[va], p, d.V[va] & d.G[va])}
+        if g is not None:
+            pos = {r: i for i, r in enumerate(va)}
+            idx = np.array([pos[r] for r in g["rows"]])
+            blend = 0.5 * p[idx] + 0.5 * g["pv"]
+            y, gt = d.Y[g["rows"]], d.G[g["rows"]]
+            res[f"{e}_seeds+gbm"] = {"val_auprc": _aps(y, blend, np.ones(len(idx), bool)),
+                                     "val_auprc_gt75": _aps(y, blend, gt)}
+    return res
 
 
 # ------------------------------------------------------------------ experiments
@@ -393,13 +519,19 @@ EXPERIMENTS: list[dict] = [
      "note": "also learn from labelled steps that are not valid for evaluation"},
     {"id": "gru_big", "model": "gru", "hidden": 128, "layers": 2, "aux": 0.5, "train_on": "all"},
     {"id": "tcn_aux", "model": "tcn", "hidden": 64, "aux": 0.5, "train_on": "all"},
+    {"id": "gru_big_aux", "model": "gru", "hidden": 128, "layers": 2, "aux": 0.5},
+    {"id": "gru_huge", "model": "gru", "hidden": 256, "layers": 2, "aux": 0.5, "dropout": 0.3},
+    {"id": "gru_big_more", "model": "gru", "hidden": 128, "layers": 2, "aux": 0.5,
+     "extra": "data/models_b/seq_cuff_a", "note": "plus the arterial-line cohort's training patients, level-A inputs"},
+    {"id": "gru_huge_more", "model": "gru", "hidden": 256, "layers": 2, "aux": 0.5, "dropout": 0.3,
+     "extra": "data/models_b/seq_cuff_a"},
 ]
 
 
 def run(root: Path, only: set[str] | None, out: Path, seeds=SEEDS) -> None:
     out.mkdir(parents=True, exist_ok=True)
     device = torch.device("cpu")  # small sequences: CPU is as fast as MPS and leaves memory free
-    d = SeqData(root)
+    cache: dict = {}
     log = out / "runs.jsonl"
     done = {(r["id"], r["seed"]) for r in map(json.loads, log.read_text().splitlines())} if log.exists() else set()
     from ioh_testbed.benchmark.stamp import git_provenance
@@ -411,6 +543,11 @@ def run(root: Path, only: set[str] | None, out: Path, seeds=SEEDS) -> None:
             if (cfg["id"], seed) in done:
                 continue
             print(f"{cfg['id']} seed {seed} ...", flush=True)
+            key = cfg.get("extra")
+            if key not in cache:
+                cache.clear()
+                cache[key] = SeqData(root, Path(key) if key else None)
+            d = cache[key]
             r = train(d, cfg, seed, device)
             torch.save(r.pop("state"), out / f"{cfg['id']}_s{seed}.pt")
             np.save(out / f"{cfg['id']}_s{seed}_val.npy", r.pop("val_pred"))
@@ -438,7 +575,7 @@ def summary(out: Path) -> pd.DataFrame:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ioh-seq", description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=("prepare", "baseline", "run", "summary"))
+    ap.add_argument("cmd", choices=("prepare", "baseline", "run", "summary", "ensemble"))
     ap.add_argument("--data", type=Path, default=Path("data/models"))
     ap.add_argument("--samples", type=Path, default=Path("data/models/samples.parquet"))
     ap.add_argument("--split", type=Path, default=Path("sprints/07-08_models/split.json"))
@@ -451,15 +588,28 @@ def main(argv=None) -> int:
         prepare(args.data, args.samples, args.split, args.root, args.numerics.split(","))
     elif args.cmd == "baseline":
         d = SeqData(args.root)
-        res = {"gbm_on_step_inputs": gbm_step_baseline(d)}
+        res = {**rule_baselines(d), "gbm_on_step_inputs": gbm_step_baseline(d)}
         tier2 = args.data / "features_tier2.parquet"
-        if tier2.exists():
-            res["gbm_tier2"] = gbm_tier2_baseline(args.samples, tier2, args.split)
+        if tier2.exists() and args.samples.name == "samples.parquet":
+            res["gbm_tier2"], keys, pv = gbm_tier2_baseline(args.samples, tier2, args.split)
+        else:
+            art = any(n.startswith("ART_") for n in d.names)
+            res["gbm_tier2"], keys, pv = gbm_history_baseline(args.data, args.samples, args.split, art, d)
+        args.out.mkdir(parents=True, exist_ok=True)
+        np.savez(args.out / "gbm_tier2_val.npz", rows=step_rows(d, keys), pv=pv)
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "baseline.json").write_text(json.dumps(res, indent=1))
         print(json.dumps(res, indent=1))
     elif args.cmd == "run":
         run(args.root, set(filter(None, args.only.split(","))) or None, args.out)
+    elif args.cmd == "ensemble":
+        ids = [e["id"] for e in EXPERIMENTS if not args.only or e["id"] in args.only.split(",")]
+        res = ensembles(SeqData(args.root), args.out, ids)
+        (args.out / "ensembles.json").write_text(json.dumps(res, indent=1))
+        for k, v in res.items():
+            a = v["val_auprc"]
+            print(f"{k:28s} {a[150]:.3f} / {a[300]:.3f} / {a[600]:.3f}  mean {np.mean(list(a.values())):.3f}  "
+                  f">75 {v['val_auprc_gt75'][300]:.3f}")
     else:
         print(summary(args.out).to_string())
     return 0
