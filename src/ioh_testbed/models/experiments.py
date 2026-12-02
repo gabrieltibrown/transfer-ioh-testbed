@@ -227,7 +227,7 @@ def train_net(d: Data, cfg: dict, seed: int, device) -> dict:
         order = np.argsort(idx)
         pos = 0
         with torch.no_grad():
-            for b, x, e in batches(idx[order], 1024):
+            for b, x, e in batches(idx[order], 4 * cfg.get("batch", 256)):
                 out[order[pos:pos + b.size]] = torch.sigmoid(model(x, e)).cpu().numpy()
                 pos += b.size
         return out
@@ -238,7 +238,7 @@ def train_net(d: Data, cfg: dict, seed: int, device) -> dict:
         model.train()
         perm = rng.permutation(tr)
         losses = []
-        for b, x, e in batches(perm, 256):
+        for b, x, e in batches(perm, cfg.get("batch", 256)):
             y = torch.from_numpy(d.Y[b]).to(device)
             w = torch.from_numpy(W[b]).to(device)
             mask = (y >= 0).float()
@@ -413,7 +413,7 @@ EXPERIMENTS: list[dict] = [
     {"id": "B1_gbm_25", "kind": "gbm", "patients": 0.25},
     {"id": "B1_gbm_50", "kind": "gbm", "patients": 0.5},
     {"id": "C1_small", "kind": "net", "size": "small"},
-    {"id": "C1_large", "kind": "net", "size": "large"},
+    {"id": "C1_large", "kind": "net", "size": "large", "batch": 64, "note": "batch 64 to fit 8 GB"},
     {"id": "C2_amp", "kind": "net", "size": "base", "amp": True, "note": "CNN plus the window amplitude statistics"},
     {"id": "C4_step", "kind": "seq", "recurrent": False, "note": "per-step network on tier 2 inputs, all points"},
     {"id": "C4_gru", "kind": "seq", "recurrent": True, "note": "GRU over the case's 30 s steps (minimal latent state)"},
