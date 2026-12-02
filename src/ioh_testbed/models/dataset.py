@@ -66,6 +66,19 @@ WAVES = {"ECG_II": ("SNUADC/ECG_II", 500.0), "PLETH": ("SNUADC/PLETH", 125.0)}
 
 REQUIRED_TRACKS = ("Solar8000/NIBP_MBP", "SNUADC/ECG_II", "SNUADC/PLETH", "Solar8000/ETCO2")
 EXCLUDED_TRACKS = ("SNUADC/ART",)  # level A: no arterial line
+
+# Level B: the same plus an arterial line, kept as its numerics and as a 100 Hz
+# waveform (beat-level pressure needs no more). ECG is stored at 100 Hz too: the
+# level-A diagnosis found no value in its raw shape, and 500 Hz would not fit
+# on disk for a second cohort.
+LEVELS = {
+    "a": {"required": REQUIRED_TRACKS, "excluded": EXCLUDED_TRACKS, "numerics": NUMERICS, "waves": WAVES},
+    "b": {"required": REQUIRED_TRACKS + ("SNUADC/ART", "Solar8000/ART_MBP"), "excluded": (),
+          "numerics": {**NUMERICS, "ART_MBP": "Solar8000/ART_MBP", "ART_SBP": "Solar8000/ART_SBP",
+                       "ART_DBP": "Solar8000/ART_DBP"},
+          "waves": {"ECG_II": ("SNUADC/ECG_II", 100.0), "PLETH": ("SNUADC/PLETH", 125.0),
+                    "ART": ("SNUADC/ART", 100.0)}},
+}
 MIN_READINGS = 6
 
 CLINICAL_KEEP = [
@@ -127,9 +140,10 @@ class CaseArrays:
     arrays: dict[str, np.ndarray]
 
 
-def extract_case(parquet: Path, caseid: int) -> CaseArrays | str:
+def extract_case(parquet: Path, caseid: int, level: str = "a") -> CaseArrays | str:
     """Arrays for one case, or a rejection reason."""
-    wanted = set(NIBP.values()) | set(NUMERICS.values()) | {src for src, _ in WAVES.values()}
+    numerics, waves = LEVELS[level]["numerics"], LEVELS[level]["waves"]
+    wanted = set(NIBP.values()) | set(numerics.values()) | {src for src, _ in waves.values()}
     cd = read_vitaldb_case(parquet, wanted, caseid=caseid)
     t0 = cd.t_start
     if any(NIBP[k] not in cd.numerics for k in NIBP):
@@ -143,12 +157,12 @@ def extract_case(parquet: Path, caseid: int) -> CaseArrays | str:
         "nibp_dbp": nibp["dbp"].to_numpy(np.float32),
         "nibp_map": nibp["map"].to_numpy(np.float32),
     }
-    for label, src in NUMERICS.items():
+    for label, src in numerics.items():
         if src in cd.numerics:
             s = cd.numerics[src]
             arrays[f"num__{label}_t"] = (s.t - t0).astype(np.float64)
             arrays[f"num__{label}_v"] = s.values.astype(np.float32)
-    for label, (src, hz) in WAVES.items():
+    for label, (src, hz) in waves.items():
         if src not in cd.waves:
             return f"no {label} wave rows"
         s = cd.waves[src]
@@ -164,8 +178,8 @@ def extract_case(parquet: Path, caseid: int) -> CaseArrays | str:
         "caseid": caseid,
         "duration_s": cd.t_end - t0,
         "n_readings": len(nibp),
-        "numerics": sorted(lb for lb in NUMERICS if f"num__{lb}_t" in arrays),
-        "wave_seconds": {lb: float(arrays[f"wave__{lb}_n"].sum() / WAVES[lb][1]) for lb in WAVES},
+        "numerics": sorted(lb for lb in numerics if f"num__{lb}_t" in arrays),
+        "wave_seconds": {lb: float(arrays[f"wave__{lb}_n"].sum() / waves[lb][1]) for lb in waves},
     }
     return CaseArrays(meta, arrays)
 
@@ -178,21 +192,21 @@ def load_case(path: Path) -> dict:
 
 # ------------------------------------------------------------------ cohort
 
-def eligible_cases(clinical: pd.DataFrame, tracks: pd.DataFrame) -> list[int]:
+def eligible_cases(clinical: pd.DataFrame, tracks: pd.DataFrame, level: str = "a") -> list[int]:
+    req, excl = set(LEVELS[level]["required"]), set(LEVELS[level]["excluded"])
     has = tracks.groupby("caseid")["tname"].agg(set)
-    ok_tracks = {int(c) for c, names in has.items()
-                 if set(REQUIRED_TRACKS) <= names and not (set(EXCLUDED_TRACKS) & names)}
+    ok_tracks = {int(c) for c, names in has.items() if req <= names and not (excl & names)}
     cl = clinical[(clinical["ane_type"] == "General") & (clinical["age"] >= 18)]
     return sorted(ok_tracks & set(cl["caseid"].astype(int)))
 
 
-def build(out: Path, n_cases: int, seed: int, workers: int) -> dict:
+def build(out: Path, n_cases: int, seed: int, workers: int, level: str = "a") -> dict:
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / "tmp"
     tmp.mkdir(exist_ok=True)
     clinical = _csv(f"{API}/cases")
     tracks = _csv(f"{API}/trks")
-    candidates = eligible_cases(clinical, tracks)
+    candidates = eligible_cases(clinical, tracks, level)
     random.Random(seed).shuffle(candidates)
     print(f"eligible by track list and clinical table: {len(candidates)}", file=sys.stderr)
 
@@ -211,7 +225,7 @@ def build(out: Path, n_cases: int, seed: int, workers: int) -> dict:
         pq = tmp / f"{caseid}.parquet"
         try:
             pq.write_bytes(_fetch(f"{API}/{caseid}.parquet"))
-            res = extract_case(pq, caseid)
+            res = extract_case(pq, caseid, level)
         except Exception as e:  # noqa: BLE001 - one bad case must not stop the cohort
             return caseid, f"error: {e}"
         finally:
@@ -262,10 +276,11 @@ def build(out: Path, n_cases: int, seed: int, workers: int) -> dict:
                             (out / f"{c}.npz").unlink(missing_ok=True)
                 break
     shutil.rmtree(tmp, ignore_errors=True)
-    return write_index(out, clinical, seed=seed, n_candidates=len(candidates))
+    return write_index(out, clinical, seed=seed, n_candidates=len(candidates), level=level)
 
 
-def write_index(out: Path, clinical: pd.DataFrame | None = None, seed: int = 0, n_candidates: int | None = None) -> dict:
+def write_index(out: Path, clinical: pd.DataFrame | None = None, seed: int = 0, n_candidates: int | None = None,
+                level: str = "a") -> dict:
     if clinical is None:
         clinical = _csv(f"{API}/cases")
     cl = clinical.set_index("caseid")
@@ -279,7 +294,8 @@ def write_index(out: Path, clinical: pd.DataFrame | None = None, seed: int = 0, 
     index = {
         "built_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "cohort": {
-            "required_tracks": list(REQUIRED_TRACKS), "excluded_tracks": list(EXCLUDED_TRACKS),
+            "level": level, "required_tracks": list(LEVELS[level]["required"]),
+            "excluded_tracks": list(LEVELS[level]["excluded"]),
             "ane_type": "General", "min_age": 18, "min_nibp_readings": MIN_READINGS,
             "seed": seed, "n_candidates": n_candidates,
         },
@@ -350,6 +366,7 @@ def main(argv=None) -> int:
     ap.add_argument("--split", type=Path, default=Path("sprints/07-08_models/split.json"))
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--level", choices=sorted(LEVELS), default="a", help="a: no arterial line; b: with one")
     ap.add_argument("--split-only", action="store_true", help="rebuild index and split from the cases on disk")
     ap.add_argument("--replay-manifest", type=int, default=0, metavar="N",
                     help="only pick N test cases for live replay, fetch them and write the replay manifest")
@@ -361,7 +378,8 @@ def main(argv=None) -> int:
         write_replay_manifest(index, json.loads(args.split.read_text()), args.out / "samples.parquet",
                               args.replay_manifest, args.replay_dir, args.replay_path)
         return 0
-    index = write_index(args.out, seed=args.seed) if args.split_only else build(args.out, args.n_cases, args.seed, args.workers)
+    index = (write_index(args.out, seed=args.seed, level=args.level) if args.split_only
+             else build(args.out, args.n_cases, args.seed, args.workers, args.level))
     split = write_split(index, args.split, args.seed)
     print(json.dumps(split["counts"]), file=sys.stderr)
     return 0
