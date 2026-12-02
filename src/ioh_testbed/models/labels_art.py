@@ -11,9 +11,9 @@ numeric (Solar8000/ART_MBP, about every 2 s) instead of the cuff:
   i.e. MAP < 65 for most of a minute
 - a grid point t is valid if its pressure is defined and >= 65 (onset only,
   as in K1); ``last_map`` holds it and ``last_map_gt75`` marks > 75
-- label per horizon: 1 if the pressure is low at any 10 s check in (t, t+h];
-  0 if at least 80% of those checks are defined and none is low; masked
-  otherwise
+- label per horizon: 1 if the pressure is low at any 10 s check u in
+  [t + 60 s, t + h], whose minute (u - 60 s, u] lies entirely after t; 0 if
+  at least 80% of those checks are defined and none is low; masked otherwise
 
 The output has the columns the sequence models read from the cuff sample table,
 so the same code trains on either label.
@@ -72,7 +72,9 @@ def label_case_art(t: np.ndarray, v: np.ndarray, g: np.ndarray, horizons=HORIZON
     defined = np.isfinite(p)
     cl, cd = np.concatenate([[0], np.cumsum(low)]), np.concatenate([[0], np.cumsum(defined)])
     for h in horizons:
-        a = np.searchsorted(u, g, side="right")           # first check after t
+        # first check whose whole minute lies after t, so the label never
+        # reuses pressure the model has already seen
+        a = np.searchsorted(u, g + WINDOW_S, side="left")
         b = np.searchsorted(u, g + h, side="right")       # past the last check <= t + h
         n_low, n_def, n = cl[b] - cl[a], cd[b] - cd[a], b - a
         y = np.full(g.size, MASKED, np.int8)

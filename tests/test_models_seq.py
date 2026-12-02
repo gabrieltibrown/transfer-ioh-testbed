@@ -83,6 +83,12 @@ def test_art_labels():
     g = np.arange(600, 2400, 30.0)
     df = label_case_art(t, v, g).set_index("t")
     assert df.loc[840, "y_150"] == 0 and df.loc[840, "y_300"] == 1  # low from ~30 s into the dip
+    # a minute that is already half over at t does not count for t
+    t2 = np.arange(0, 3000, 2.0)
+    v2 = np.full(t2.size, 80.0)
+    v2[(t2 > 1170) & (t2 <= 1230)] = 55.0
+    d2 = label_case_art(t2, v2, g).set_index("t")
+    assert d2.loc[1200, "y_150"] == 0 and d2.loc[1170, "y_150"] == 1
     assert not df.loc[1110, "valid"] and df.loc[990, "valid"]
     assert df.loc[1950, "y_150"] == 0
     gap = t > 2100
