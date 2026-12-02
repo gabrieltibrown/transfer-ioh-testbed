@@ -7,6 +7,8 @@ on the arterial-line cohort, a CNN reads the last 60 s of:
   same way for every window, so the pressure level is visible)
 - ``all``: the arterial waveform plus ECG and pleth (these two rescaled within
   the window as before)
+- ``noart``: ECG and pleth only, the same patients without the arterial
+  waveform
 
 plus the last cuff MAP and its age. All channels are resampled to 50 Hz, which
 keeps the pulse shape (its content is below about 15 Hz). Both labels are
@@ -47,7 +49,8 @@ SPLIT = Path("sprints/09-10_beyond_gbm/split_b.json")
 CACHE = DATA / "windows_cnn_art.f16"
 OUT = Path("results/models/cnn_art")
 LABELS = {"cuff": DATA / "samples.parquet", "art": DATA / "samples_art.parquet"}
-EXPERIMENTS = {f"{c}_{lab}": {"channels": c, "label": lab} for c in ("art", "all") for lab in LABELS}
+EXPERIMENTS = {f"{c}_{lab}": {"channels": c, "label": lab} for c in ("art", "all", "noart") for lab in LABELS}
+CHANNELS = {"art": [0], "all": [0, 1, 2], "noart": [1, 2]}
 SEEDS = (0, 1, 2)
 
 
@@ -231,7 +234,7 @@ def run(only: set[str] | None) -> None:
         if only and eid not in only:
             continue
         m = task(pts, cfg["label"])
-        cin = [0] if cfg["channels"] == "art" else [0, 1, 2]
+        cin = CHANNELS[cfg["channels"]]
         for seed in SEEDS:
             if (eid, seed) in done:
                 continue
