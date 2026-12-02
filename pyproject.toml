@@ -37,6 +37,7 @@ ioh-parity = "ioh_testbed.models.parity:main"
 ioh-exp = "ioh_testbed.models.experiments:main"
 ioh-seq = "ioh_testbed.models.seq:main"
 ioh-labels-art = "ioh_testbed.models.labels_art:main"
+ioh-cnn-art = "ioh_testbed.models.cnn_art:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff>=0.6", "httpx>=0.27"]
