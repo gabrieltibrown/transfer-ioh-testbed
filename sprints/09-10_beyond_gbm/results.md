@@ -93,3 +93,22 @@ GRU 128x2 with auxiliary targets, three seeds each, mean AUPRC:
 | Both | 0.314 / 0.380 / 0.450 | 0.382 | 0.014 | 0.187 |
 
 No gain; the differences are within the seed-to-seed spread.
+
+## 5. CNNs on the arterial waveform (level B, `ioh-cnn-art`)
+
+60 s windows at 50 Hz, arterial waveform kept in mmHg; plus the last cuff MAP
+and its age. Mean AUPRC of the three seeds' averaged predictions (single-seed
+mean in brackets). Baselines from section 3, same validation patients.
+
+| Model | Cuff label | Arterial label |
+|---|---|---|
+| CNN, ECG and pleth only | 0.186 (0.178) | 0.137 (0.132) |
+| CNN, arterial waveform only | 0.307 (0.278) | 0.385 (0.373) |
+| CNN, arterial plus ECG and pleth | 0.288 (0.247) | 0.351 (0.330) |
+| Rule, current arterial MAP | | 0.378 |
+| Gradient boosting, arterial numbers | 0.431 | 0.462 |
+| GRU, arterial numbers | 0.478 | 0.435 |
+
+The arterial waveform lifts the CNN a lot over ECG and pleth, but only to the
+level of reading the current arterial MAP. Adding ECG and pleth to it hurts.
+The cuff label has only about 5,900 training points, too few for these CNNs.
