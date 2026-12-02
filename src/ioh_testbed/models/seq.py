@@ -197,14 +197,18 @@ class SeqData:
         mu, sd = np.nanmean(X[tr], axis=0), np.nanstd(X[tr], axis=0)
         sd[~np.isfinite(sd) | (sd < 1e-9)] = 1.0
         mu[~np.isfinite(mu)] = 0.0
-        miss = ~np.isfinite(X)
-        Z = np.clip(np.nan_to_num((X - mu) / sd, nan=0.0), -8, 8)
         # a missing-value flag per input that is ever missing
-        mcols = np.flatnonzero(miss[tr].any(axis=0))
-        self.X = np.concatenate([Z, miss[:, mcols]], axis=1).astype(np.float32)
+        self.mu, self.sd, self.mcols = mu, sd, np.flatnonzero((~np.isfinite(X[tr])).any(axis=0))
+        self.X = self.transform(X)
         self.A = ((z["A"] - 80.0) / 15.0).astype(np.float32)
         self.Y, self.V, self.G = z["Y"].astype(np.float32), z["V"], z["G"]
         self.raw = {n: z["X"][:, j] for j, n in enumerate(self.names) if n in RULE_INPUTS}
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        """Raw step inputs to network inputs, with this cohort's normalisation."""
+        X = np.asarray(X, np.float64)
+        Z = np.clip(np.nan_to_num((X - self.mu) / self.sd, nan=0.0), -8, 8)
+        return np.concatenate([Z, ~np.isfinite(X[:, self.mcols])], axis=1).astype(np.float32)
 
     def ids(self, part: str) -> list[int]:
         return [i for i, c in enumerate(self.cases) if c["part"] == part]
