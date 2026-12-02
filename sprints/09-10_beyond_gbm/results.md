@@ -81,3 +81,15 @@ Arterial label (MAP below 65 for a minute), mean AUPRC:
 The cuff-label validation set is small (161 patients with labelled points;
 the GRU vs gradient boosting interval is -0.06 to +0.17). On the arterial
 label gradient boosting beats the GRU (-0.028, CI -0.050 to -0.008).
+
+## 4. Patient data as the GRU's starting state (level A)
+
+GRU 128x2 with auxiliary targets, three seeds each, mean AUPRC:
+
+| Patient data | 2.5 / 5 / 10 min | Mean | Seed spread | >75 |
+|---|---|---|---|---|
+| At every step (as before) | 0.325 / 0.388 / 0.455 | 0.389 | 0.013 | 0.191 |
+| Only sets the starting state | 0.311 / 0.377 / 0.448 | 0.379 | 0.015 | 0.202 |
+| Both | 0.314 / 0.380 / 0.450 | 0.382 | 0.014 | 0.187 |
+
+No gain; the differences are within the seed-to-seed spread.
