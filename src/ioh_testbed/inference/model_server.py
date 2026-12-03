@@ -48,6 +48,7 @@ CUFF_LOOKBACK_MS = 1_800_000
 NUMERIC_LOOKBACK_MS = 600_000
 WAVE_LOOKBACK_MS = 60_000
 STEP_LOOKBACK_MS = 30_000
+STEP_S = STEP_LOOKBACK_MS / 1000.0
 GRU_ROOT, GRU_WEIGHTS, GRU_EXP = Path("data/models/seq"), Path("results/models/seq/gru_big_more_s0.pt"), "gru_big_more"
 
 PROFILES = {
@@ -213,13 +214,24 @@ class GruModel(Model):
         from ioh_testbed.models.seq import EXPERIMENTS, SeqData, build_model, static_columns
         self.torch = torch
         torch.set_num_threads(1)
-        d = SeqData(GRU_ROOT)
-        self.names, self.transform = d.names, d.transform
+        norm = GRU_WEIGHTS.with_name("gru_norm.npz")
+        if not norm.exists():  # once: the training normalisation, so serving never loads the training set
+            d = SeqData(GRU_ROOT)
+            np.savez(norm, mu=d.mu, sd=d.sd, mcols=d.mcols, names=np.array(d.names), static=np.array(static_columns(d)),
+                     n_in=d.X.shape[1])
+            del d
+        with np.load(norm) as z:
+            self.mu, self.sd, self.mcols, self.names = z["mu"], z["sd"], z["mcols"], z["names"].tolist()
+            static, n_in = z["static"].tolist(), int(z["n_in"])
         cfg = next(e for e in EXPERIMENTS if e["id"] == GRU_EXP)
-        self.net = build_model(cfg, d.X.shape[1], static_columns(d))
+        self.net = build_model(cfg, n_in, static)
         self.net.load_state_dict(torch.load(GRU_WEIGHTS, map_location="cpu"))
         self.net.eval()
         self.numeric = [n[: -len("_last")] for n in self.names if n.endswith("_last")]
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        Z = np.clip(np.nan_to_num((X - self.mu) / self.sd, nan=0.0), -8, 8)
+        return np.concatenate([Z, ~np.isfinite(X[:, self.mcols])], axis=1).astype(np.float32)
 
     def step_inputs(self, t: float, series: dict, state: CaseState) -> np.ndarray:
         from ioh_testbed.models.features import RANGES, static_features
@@ -255,7 +267,8 @@ class GruModel(Model):
                 float(r.map[j]) if new else np.nan, float(g["count"])]
         t_int = state.update_intubation(*numeric_series(series, "ETCO2"))
         ti = t_int if t_int is not None else np.inf
-        row += [t / 3600.0, max(t - ti, 0.0) / 3600.0 if np.isfinite(ti) else 0.0, float(t >= ti)]
+        # the replay shifts case time to wall time; the first request is the first 30 s step
+        row += [(t - g["t0"] + STEP_S) / 3600.0, max(t - ti, 0.0) / 3600.0 if np.isfinite(ti) else 0.0, float(t >= ti)]
         row += list(static_features(state.static).values())
         return np.asarray(row, np.float64)[None]
 
@@ -263,14 +276,17 @@ class GruModel(Model):
         torch = self.torch
         with state.lock:
             if getattr(state, "gru", None) is None:
-                state.gru = {"h": None, "last": {}, "cuff": None, "count": 0}
+                state.gru = {"h": None, "last": {}, "cuff": None, "count": 0, "t0": t, "t_last": -np.inf, "risks": None}
+            if t <= state.gru["t_last"]:  # a repeated window must not advance the memory twice
+                return state.gru["risks"]
         x = self.transform(self.step_inputs(t, series, state))
         with torch.no_grad():
             z = self.net.inp(torch.from_numpy(x)[None])
             out, h = self.net.rnn(z, state.gru["h"])
             state.gru["h"] = h
             p = torch.sigmoid(self.net.cls(out[0, -1])).numpy()
-        return {h_: float(p[k]) for k, h_ in enumerate(self.horizons)}
+        state.gru["t_last"], state.gru["risks"] = t, {h_: float(p[k]) for k, h_ in enumerate(self.horizons)}
+        return state.gru["risks"]
 
 
 def load_model(name: str, models_dir: Path) -> Model:
