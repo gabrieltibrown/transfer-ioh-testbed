@@ -33,6 +33,7 @@ HK = [150, 300, 600]
 K = HK.index(H)
 B = Path("data/models_b")
 M07 = Path("sprints/07-08_models/models")
+SPLIT_B = Path("sprints/09-10_beyond_gbm/split_b.json")
 R07 = Path("sprints/07-08_models/results")
 CFG = {e["id"]: e for e in EXPERIMENTS}
 WIN_BEFORE, WIN_AFTER = 3600.0, 900.0
@@ -143,6 +144,87 @@ def scan(cases):
         df = pd.DataFrame({"t": g.t, "map": g.last_map, "y": g[f"y_{H}"], "gbm": p.round(3), "gru": gr.round(3)})
         print(c, "gru thr", round(gru.threshold, 3))
         print(df[(df.y == 1) | (df.y.shift(-4) == 1)].head(25).to_string())
+
+
+def art_models(caseid, t, z, meta, r, grid, rnd):
+    """The arterial-line versions of the rule, gradient boosting and CNN,
+    trained on the arterial-line cohort's training patients (cuff label)."""
+    import shap
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.linear_model import LogisticRegression
+
+    from ioh_testbed.models import cnn_art
+    from ioh_testbed.models.seq import GBM, history_features
+    out = {}
+    sp = json.loads(SPLIT_B.read_text())
+    part = {c: k for k in ("train", "val", "test") for c in sp[k]}
+    s = pd.read_parquet(B / "samples.parquet")
+    s = s[s["valid"]].assign(part=lambda d: d["caseid"].map(part))
+    y = s[f"y_{H}"].to_numpy()
+    tr = ((s["part"] == "train") & (y >= 0)).to_numpy()
+    va = ((s["part"] == "val") & (y >= 0)).to_numpy()
+    here = (s["caseid"] == caseid).to_numpy()
+
+    # rule on the current arterial MAP (last cleaned value within 60 s), calibrated on training patients
+    X = history_features(B, B / "samples.parquet", art=True).loc[s.index]
+    a = X["art_mbp_last"].to_numpy()
+    lr = LogisticRegression().fit(-a[tr & np.isfinite(a)].reshape(-1, 1), y[tr & np.isfinite(a)])
+    score = -np.nan_to_num(a, nan=1e3)
+    has = va & np.isfinite(a)  # among points where the arterial line reads
+    thr_map = -recall_threshold(y[has], score[has])
+    now = float(X.loc[here & (s["t"] == t).to_numpy(), "art_mbp_last"].iloc[0])
+    prob = lambda v: lr.predict_proba(-np.nan_to_num(v, nan=1e3).reshape(-1, 1))[:, 1]
+    gm = here & (s["t"] <= t).to_numpy()
+    out["rule_art"] = {"risk": float(prob(np.array([now]))[0]), "alarm": now <= thr_map, "threshold_map": round(thr_map, 1),
+                       "last_map": round(now, 1), "since_s": 0.0,
+                       "trace": {"t": s["t"].to_numpy()[gm].tolist(), "risk": rnd(prob(a[gm]))}}
+
+    # gradient boosting with the arterial window statistics
+    gbm = HistGradientBoostingClassifier(**GBM, random_state=0).fit(X[tr], y[tr])
+    pv = gbm.predict_proba(X[va])[:, 1]
+    thr = recall_threshold(y[va], pv)
+    row = X[here & (s["t"] == t).to_numpy()]
+    p = float(gbm.predict_proba(row)[0, 1])
+    ex = shap.TreeExplainer(gbm)
+    sv = np.asarray(ex.shap_values(row)).reshape(-1)
+    out["gbm_art"] = {"risk": p, "alarm": p >= thr, "threshold": thr, "base_logodds": float(np.ravel(ex.expected_value)[0]),
+                      "features": [{"name": n, "value": None if not np.isfinite(v) else round(float(v), 3), "shap": round(float(c), 4)}
+                                   for n, v, c in zip(X.columns, row.iloc[0].to_numpy(float), sv)],
+                      "n_features": int(X.shape[1]),
+                      "trace": {"t": s["t"].to_numpy()[gm].tolist(), "risk": rnd(gbm.predict_proba(X[gm])[:, 1])}}
+
+    # CNN on the arterial waveform (three seeds averaged)
+    nets = []
+    for f in sorted(Path("results/models/cnn_art").glob("art_cuff_s*.pt")):
+        net = cnn_art.ArtNet(1)
+        net.load_state_dict(torch.load(f, map_location="cpu"))
+        net.eval()
+        nets.append(net)
+    vfs = sorted(Path("results/models/cnn_art").glob("art_cuff_s*_val.npz"))
+    vp = np.mean([np.load(f)["pv"][:, K] for f in vfs], axis=0)
+    keys = list(map(tuple, np.load(vfs[0])["keys"]))
+    vy = s.set_index(["caseid", "t"]).loc[keys, f"y_{H}"].to_numpy()
+    thr = recall_threshold(vy[vy >= 0], vp[vy >= 0])
+    w = (z["wave__ART_t0"], z["wave__ART_n"], z["wave__ART_v"].astype(np.float32), 100.0)
+
+    def inp(tt):
+        x = cnn_art.channels(cnn_art.resample(wave_window(*w[:3], 100.0, tt), 100.0), np.full(cnn_art.N, np.nan), np.full(cnn_art.N, np.nan))[:1]
+        j = np.searchsorted(r.t, tt, side="right") - 1
+        sc = np.array([[(r.map[j] - 80.0) / 15.0, min(tt - r.t[j], 600.0) / 300.0]], np.float32)
+        return torch.from_numpy(x[None].copy()), torch.from_numpy(sc)
+
+    x, sc = inp(t)
+    x.requires_grad_(True)
+    risk = torch.stack([torch.sigmoid(n(x, sc))[0, K] for n in nets]).mean()
+    risk.backward()
+    sal = (x.grad[0, 0] * x[0, 0]).abs().detach().numpy()
+    with torch.no_grad():
+        tr_ = [float(np.mean([torch.sigmoid(n(*inp(g)))[0, K].item() for n in nets])) for g in grid]
+    out["cnn_art"] = {"risk": float(risk), "alarm": float(risk) >= thr, "threshold": thr,
+                      "layers": [[16, 750], [32, 187], [64, 46], [64, 11], [128, 2]],
+                      "saliency": {"bin_s": 1.0, "ART": rnd(sal.reshape(-1, int(cnn_art.HZ)).sum(1), 4)},
+                      "trace": {"t": [float(g) for g in grid], "risk": rnd(np.array(tr_))}}
+    return out
 
 
 def export(caseid, t, out):
@@ -260,6 +342,7 @@ def export(caseid, t, out):
                        "trace": {"t": steps.tolist(), "risk": rnd(o["risk"][: o["k"] + 1])},
                        "influence_grid": {src: rnd(o["influence_input"][:, js].sum(1) / o["influence_input"].sum(1).max(), 4)
                                           for src, js in groups.items()}}
+    models.update(art_models(caseid, t, z, meta, r, grid, rnd))
     for mdl in models.values():
         mdl["alarm"] = bool(mdl["alarm"])
         mdl["risk"] = float(mdl["risk"])
@@ -276,6 +359,10 @@ def export(caseid, t, out):
         "gbm": {"cuff": n_cuff(t - 1800), **{lb: count(lb, t - 600, t) for lb in nums}, "static": 9},
         "cnn": {"cuff": 1, "ECG_II": int(60 * ECG_HZ), "PLETH": int(60 * PLETH_HZ)},
         "gru": {"cuff": n_cuff(-1), **{lb: count(lb, -1, t) for lb in nums}, "static": 9},
+        "rule_art": {"ART_MBP": 1},
+        "gbm_art": {"cuff": n_cuff(t - 1800), **{lb: count(lb, t - 600, t) for lb in nums},
+                    **{lb: count(lb, t - 1800, t) for lb in ("ART_MBP", "ART_SBP", "ART_DBP")}, "static": 9},
+        "cnn_art": {"cuff": 1, "ART": 3000},
         "gru_art": {"cuff": n_cuff(-1), **{lb: count(lb, -1, t) for lb in (*nums, "ART_MBP", "ART_SBP", "ART_DBP")}, "static": 9},
     }
     data["outcome"] = {"y": int(row[f"y_{H}"]), "y_150": int(row.y_150), "y_600": int(row.y_600)}
