@@ -1,0 +1,40 @@
+{
+ "gru": {
+  "run_id": "parity-gru2",
+  "git": "e7119b0bf4085666c3f598fcd04c12e01406ae6f",
+  "model": {
+   "name": "gru",
+   "workers": 2,
+   "raw": "NIBP_SBP:30000,NIBP_DBP:30000,NIBP_MBP:30000,HR:30000,SPO2:30000,PLETH_HR:30000,ETCO2:30000,RR:30000,BIS:30000,TV:30000,MV:30000,PEEP:30000,PIP:30000"
+  },
+  "cases": 1,
+  "duration_s": 900,
+  "predictions": 29,
+  "by_status": {
+   "ok": 29
+  },
+  "t_pipeline_s": {
+   "N": 29,
+   "p50": 1.8043208122253418,
+   "p90": 1.941879940032959,
+   "p99": 2.0112868690490724,
+   "max": 2.027735710144043,
+   "mean": 1.781448273823179
+  },
+  "service_ms_p50": 55.66679098410532,
+  "service_ms_p99": 103.6314449878409,
+  "queue_wait_ms_mean": 0.6913563300823343,
+  "queue_wait_ms_max": 2.644062042236328,
+  "cpu_ms_mean": 13.427225689655172,
+  "first_service_ms": 71.81600001058541,
+  "load_s": 3.272320032119751,
+  "request_bytes_mean": 2591.896551724138,
+  "request_bytes_per_case_per_s": 86.39655172413794,
+  "model_server_rss_mb": 308.34375,
+  "flink_state_bytes": 32206,
+  "flink_state_bytes_per_case": 32206.0,
+  "flink_tm_mem_peak_mb": 1496.24609375,
+  "kafka_mem_peak_mb": 912.83203125,
+  "progress_lag_p50_s_max_case": null
+ }
+}
