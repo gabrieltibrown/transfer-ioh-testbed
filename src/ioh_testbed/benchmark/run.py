@@ -66,7 +66,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     ap.add_argument("--inference-timeout-ms", type=int, default=None, help="override pipeline.flink.inference_timeout_ms")
     ap.add_argument("--drain", type=float, default=None, help="seconds to wait after the replay (default: pipeline.run.drain_s)")
     ap.add_argument("--label", default="", help="free-text note stored in meta.json")
-    ap.add_argument("--model", choices=["rule", "gbm", "cnn"], default=None,
+    ap.add_argument("--model", choices=["rule", "gbm", "cnn", "gru"], default=None,
                     help="serve this K1 model instead of the stub; the Flink job runs in raw mode")
     ap.add_argument("--model-workers", type=int, default=2, help="model server worker threads")
     ap.add_argument("--manifest", type=Path, default=None, help="replay manifest (default: the replay's own)")

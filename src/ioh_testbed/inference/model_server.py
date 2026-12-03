@@ -47,11 +47,15 @@ NIBP = {"sbp": "NIBP_SBP", "dbp": "NIBP_DBP", "map": "NIBP_MBP"}
 CUFF_LOOKBACK_MS = 1_800_000
 NUMERIC_LOOKBACK_MS = 600_000
 WAVE_LOOKBACK_MS = 60_000
+STEP_LOOKBACK_MS = 30_000
+GRU_ROOT, GRU_WEIGHTS, GRU_EXP = Path("data/models/seq"), Path("results/models/seq/gru_big_more_s0.pt"), "gru_big_more"
 
 PROFILES = {
     "rule": {**{v: CUFF_LOOKBACK_MS for v in NIBP.values()}},
     "gbm": {**{v: CUFF_LOOKBACK_MS for v in NIBP.values()}, **{lb: NUMERIC_LOOKBACK_MS for lb in NUMERIC_LABELS}},
     "cnn": {**{v: CUFF_LOOKBACK_MS for v in NIBP.values()}, "ECG_II": WAVE_LOOKBACK_MS, "PLETH": WAVE_LOOKBACK_MS},
+    # the GRU keeps its own memory per case, so it only needs the newest step
+    "gru": {**{v: STEP_LOOKBACK_MS for v in NIBP.values()}, **{lb: STEP_LOOKBACK_MS for lb in NUMERIC_LABELS}},
 }
 
 
@@ -194,8 +198,83 @@ class CnnModel(Model):
         return {h: float(out[k]) for k, h in enumerate(self.horizons)}
 
 
+class GruModel(Model):
+    """The sprint 09-10 GRU (one seed), served step by step: each request
+    carries the last 30 s; the case's state keeps the GRU memory, the last
+    value and time of every signal, the last cuff reading and the reading
+    count, so one request advances the network by exactly one step with the
+    same inputs ``seq.case_steps`` builds offline."""
+
+    name = "gru"
+
+    def __init__(self, models_dir: Path):
+        import torch
+
+        from ioh_testbed.models.seq import EXPERIMENTS, SeqData, build_model, static_columns
+        self.torch = torch
+        torch.set_num_threads(1)
+        d = SeqData(GRU_ROOT)
+        self.names, self.transform = d.names, d.transform
+        cfg = next(e for e in EXPERIMENTS if e["id"] == GRU_EXP)
+        self.net = build_model(cfg, d.X.shape[1], static_columns(d))
+        self.net.load_state_dict(torch.load(GRU_WEIGHTS, map_location="cpu"))
+        self.net.eval()
+        self.numeric = [n[: -len("_last")] for n in self.names if n.endswith("_last")]
+
+    def step_inputs(self, t: float, series: dict, state: CaseState) -> np.ndarray:
+        from ioh_testbed.models.features import RANGES, static_features
+        g = state.gru
+        row: list[float] = []
+        for lb in self.numeric:
+            tt, vv = numeric_series(series, lb)
+            lo, hi = RANGES[lb]
+            ok = np.isfinite(vv) & (vv >= lo) & (vv <= hi) & (tt <= t)
+            tt, vv = tt[ok], vv[ok]
+            inb = tt > t - 30.0
+            if tt.size:
+                j = int(np.argmax(tt))
+                if lb not in g["last"] or tt[j] >= g["last"][lb][0]:
+                    g["last"][lb] = (float(tt[j]), float(vv[j]))
+            last = g["last"].get(lb)
+            row += [last[1] if last else np.nan, float(vv[inb].min()) if inb.any() else np.nan,
+                    float(vv[inb].max()) if inb.any() else np.nan, float(inb.any()),
+                    min((t - last[0]) / 60.0, 30.0) if last else np.nan]
+        r = readings_from(series)
+        m = (r.t <= t) & (r.t > t - 30.0)
+        if (r.t <= t).any():
+            i = int(np.flatnonzero(r.t <= t)[-1])
+            if g["cuff"] is None or r.t[i] >= g["cuff"][0]:
+                g["cuff"] = (float(r.t[i]), float(r.sbp[i]), float(r.dbp[i]), float(r.map[i]))
+        new = bool(m.any())
+        g["count"] += int(new)
+        c = g["cuff"]
+        j = int(np.flatnonzero(m)[-1]) if new else -1
+        row += [c[1] if c else np.nan, c[2] if c else np.nan, c[3] if c else np.nan,
+                min((t - c[0]) / 60.0, 60.0) if c else np.nan, float(new),
+                float(r.sbp[j]) if new else np.nan, float(r.dbp[j]) if new else np.nan,
+                float(r.map[j]) if new else np.nan, float(g["count"])]
+        t_int = state.update_intubation(*numeric_series(series, "ETCO2"))
+        ti = t_int if t_int is not None else np.inf
+        row += [t / 3600.0, max(t - ti, 0.0) / 3600.0 if np.isfinite(ti) else 0.0, float(t >= ti)]
+        row += list(static_features(state.static).values())
+        return np.asarray(row, np.float64)[None]
+
+    def predict(self, t, series, state):
+        torch = self.torch
+        with state.lock:
+            if getattr(state, "gru", None) is None:
+                state.gru = {"h": None, "last": {}, "cuff": None, "count": 0}
+        x = self.transform(self.step_inputs(t, series, state))
+        with torch.no_grad():
+            z = self.net.inp(torch.from_numpy(x)[None])
+            out, h = self.net.rnn(z, state.gru["h"])
+            state.gru["h"] = h
+            p = torch.sigmoid(self.net.cls(out[0, -1])).numpy()
+        return {h_: float(p[k]) for k, h_ in enumerate(self.horizons)}
+
+
 def load_model(name: str, models_dir: Path) -> Model:
-    return {"rule": RuleModel, "gbm": GbmModel, "cnn": CnnModel}[name](models_dir)
+    return {"rule": RuleModel, "gbm": GbmModel, "cnn": CnnModel, "gru": GruModel}[name](models_dir)
 
 
 def load_static(index_path: Path) -> dict[int, dict]:
