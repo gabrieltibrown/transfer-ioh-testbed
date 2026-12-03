@@ -174,9 +174,10 @@ def metrics(y, p, case, gt75, post):
     # calibration in ten bins of equal size
     o = np.argsort(p)
     out["calib"] = [[float(p[b].mean()), float(y[b].mean())] for b in np.array_split(o, 10)]
-    out["auprc_gt75"] = float(average_precision_score(y[gt75], p[gt75]))
-    out["auprc_post"] = float(average_precision_score(y[post], p[post]))
-    out["auprc_later"] = float(average_precision_score(y[~post], p[~post]))
+    for name, m in (("gt75", gt75), ("post", post), ("later", ~post)):
+        out[f"auprc_{name}"] = float(average_precision_score(y[m], p[m]))
+        out[f"auroc_{name}"] = float(roc_auc_score(y[m], p[m]))
+        out[f"prev_{name}"] = float(y[m].mean())
     return out
 
 
