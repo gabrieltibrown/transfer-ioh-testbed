@@ -167,12 +167,12 @@ def art_models(caseid, t, z, meta, r, grid, rnd):
 
     # rule on the current arterial MAP (last cleaned value within 60 s), calibrated on training patients
     X = history_features(B, B / "samples.parquet", art=True).loc[s.index]
-    a = X["art_mbp_last"].to_numpy()
+    # current arterial MAP, or the last cuff reading while the line is not reading
+    a = X["art_mbp_last"].fillna(s["last_map"]).to_numpy()
     lr = LogisticRegression().fit(-a[tr & np.isfinite(a)].reshape(-1, 1), y[tr & np.isfinite(a)])
     score = -np.nan_to_num(a, nan=1e3)
-    has = va & np.isfinite(a)  # among points where the arterial line reads
-    thr_map = -recall_threshold(y[has], score[has])
-    now = float(X.loc[here & (s["t"] == t).to_numpy(), "art_mbp_last"].iloc[0])
+    thr_map = -recall_threshold(y[va], score[va])
+    now = float(a[here & (s["t"] == t).to_numpy()][0])
     prob = lambda v: lr.predict_proba(-np.nan_to_num(v, nan=1e3).reshape(-1, 1))[:, 1]
     gm = here & (s["t"] <= t).to_numpy()
     out["rule_art"] = {"risk": float(prob(np.array([now]))[0]), "alarm": now <= thr_map, "threshold_map": round(thr_map, 1),

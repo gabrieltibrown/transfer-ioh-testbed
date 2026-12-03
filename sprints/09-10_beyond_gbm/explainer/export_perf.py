@@ -116,7 +116,8 @@ def level_b():
     preds["rule"] = pd.DataFrame({h: 1 / (1 + np.exp(-(pl[str(h)]["a"] * -v["last_map"] + pl[str(h)]["b"]))) for h in HS}, index=v.index)
     X = history_features(B, B / "samples.parquet", art=True).loc[s.index]
     tr = (s["part"] == "train").to_numpy()
-    a = X["art_mbp_last"].to_numpy()
+    # current arterial MAP, or the last cuff reading while the line is not reading (40% of points)
+    a = X["art_mbp_last"].fillna(s["last_map"]).to_numpy()
     r = {}
     for h in HS:
         y = s[f"y_{h}"].to_numpy()
