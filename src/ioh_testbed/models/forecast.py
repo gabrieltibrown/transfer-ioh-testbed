@@ -146,6 +146,18 @@ def score(d: FcData, r: np.ndarray, q: np.ndarray, risk: np.ndarray | None = Non
         out["mae"][s] = float(np.median(np.abs(med[m, j] - y[m, j])))
         out["cover80"][s] = float(((y[m, j] >= lo[m, j]) & (y[m, j] <= hi[m, j])).mean())
         out["width80"][s] = float(np.median(hi[m, j] - lo[m, j]))
+    # where it matters: moments before a drop (label 1 at that horizon) vs
+    # the rest; "below" = truth under the 10 % line, i.e. the fan missed low
+    out["before_drop"] = {}
+    for s, k in ((300, HK.index(300)), (600, HK.index(600))):
+        j = pick[s]
+        for name, sel in (("drop", d.Y[r][:, k] == 1), ("stable", d.Y[r][:, k] == 0)):
+            m = ok[:, j] & sel
+            out["before_drop"][f"{name}_{s}"] = {
+                "n": int(m.sum()),
+                "cover80": float(((y[m, j] >= lo[m, j]) & (y[m, j] <= hi[m, j])).mean()),
+                "below10": float((y[m, j] < lo[m, j]).mean()),
+                "width80": float(np.median(hi[m, j] - lo[m, j]))}
     out["pinball_mean"] = float(np.nanmean(pb))
     p = risk_from_fan(q) if risk is None else risk
     out["auprc_fan"] = _aps(d.Y[r], p, np.ones(len(r), bool))
@@ -331,6 +343,37 @@ def run(root: Path, only: set[str] | None, out: Path) -> None:
                   f"cls {r['auprc_cls'][300]:.3f} ({r['seconds']:.0f} s)", flush=True)
 
 
+def compare(d: FcData, out: Path, exp: str, ref_dir: Path, ref: str, n_boot: int = 1000, seed: int = 0) -> dict:
+    """Seed ensemble (mean quantiles) of a forecast experiment, scored like
+    the baselines, and a paired patient bootstrap of its fan risk AUPRC
+    against the seed ensemble of an earlier risk-only GRU on the same rows."""
+    va, ev = rows(d, d.ids("val")), eval_rows(d, "val")
+    pos = {r: i for i, r in enumerate(va)}
+    idx = np.array([pos[r] for r in ev])
+    q = np.mean([np.load(f).astype(np.float32) for f in sorted(out.glob(f"{exp}_s*_val.npy"))], axis=0)[idx]
+    a = risk_from_fan(q)
+    b = np.mean([np.load(f) for f in sorted(ref_dir.glob(f"{ref}_s*_val.npy"))], axis=0)[idx]
+    y = d.Y[ev]
+    res = {"exp": exp, "ref": f"{ref_dir}/{ref}", "seeds": score(d, ev, q),
+           "ref_auprc": _aps(y, b, np.ones(len(ev), bool))}
+    case_of = np.repeat(np.arange(len(d.cases)), [c["n"] for c in d.cases])[ev]
+    members = [np.flatnonzero(case_of == c) for c in np.unique(case_of)]
+    rng = np.random.default_rng(seed)
+
+    def diff(sel):
+        da, db = _aps(y[sel], a[sel], np.ones(len(sel), bool)), _aps(y[sel], b[sel], np.ones(len(sel), bool))
+        return [da[h] - db[h] for h in (300, 600)]
+
+    point = diff(np.arange(len(ev)))
+    boot = np.array([diff(np.concatenate([members[i] for i in rng.integers(0, len(members), len(members))]))
+                     for _ in range(n_boot)])
+    res["fan_minus_ref"] = {h: {"diff": round(point[k], 4),
+                                "ci95": [round(float(np.percentile(boot[:, k], v)), 4) for v in (2.5, 97.5)],
+                                "p_le_0": round(float(np.mean(boot[:, k] <= 0)), 4)} for k, h in enumerate((300, 600))}
+    res["val_cases"], res["n_boot"] = len(members), n_boot
+    return res
+
+
 def fmt(name: str, r: dict) -> str:
     return (f"{name:14s} pinball {r['pinball_mean']:5.2f}  MAE 1/5/10 {r['mae'][60]:4.1f} {r['mae'][300]:4.1f} "
             f"{r['mae'][600]:4.1f}  cover80 5/10 {r['cover80'][300]:.2f} {r['cover80'][600]:.2f}  "
@@ -340,11 +383,13 @@ def fmt(name: str, r: dict) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="ioh-forecast", description=__doc__.split("\n\n")[0])
-    ap.add_argument("cmd", choices=("targets", "baselines", "run", "summary"))
+    ap.add_argument("cmd", choices=("targets", "baselines", "run", "summary", "compare"))
     ap.add_argument("--root", type=Path, default=ROOT)
     ap.add_argument("--data", type=Path, default=Path("data/models_b"))
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--only", default="")
+    ap.add_argument("--ref-dir", type=Path, default=Path("results/models/seq_b_art_ab"))
+    ap.add_argument("--ref", default="gru_big_aux", help="compare: risk-only GRU whose seeds to ensemble")
     args = ap.parse_args(argv)
     if args.cmd == "targets":
         targets(args.root, args.data)
@@ -357,6 +402,16 @@ def main(argv=None) -> int:
             print(fmt(k, v))
     elif args.cmd == "run":
         run(args.root, set(filter(None, args.only.split(","))) or None, args.out)
+    elif args.cmd == "compare":
+        from ioh_testbed.benchmark.stamp import git_provenance
+        d = FcData(args.root)
+        res = [compare(d, args.out, e, args.ref_dir, args.ref) for e in args.only.split(",")]
+        with (args.out / "compare.jsonl").open("a") as f:
+            for r in res:
+                r["git"] = git_provenance()["commit"]
+                f.write(json.dumps(r, default=float) + "\n")
+                print(fmt(f"{r['exp']} seeds", r["seeds"]))
+                print("ref AUPRC", r["ref_auprc"], "fan - ref", r["fan_minus_ref"])
     else:
         b = json.loads((args.out / "baselines.json").read_text())
         for k, v in b.items():
