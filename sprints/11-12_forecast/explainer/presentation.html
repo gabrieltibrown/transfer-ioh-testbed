@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Forecasts and uncertainty</title>
+<meta name="claude:search" content="A dark, scrolling presentation of two machine learning experiments on blood pressure during anaesthesia: forecasting arterial pressure ten minutes ahead as a fan chart, and putting a Bayesian uncertainty range on a hypotension risk. Each experiment states its hypothesis, shows the setup with a diagram and a real example, then the validation results as line and bar charts with a verdict.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--band:#0f151d;--panel:#121922;--line:#1f2a37;--text:#e6edf3;--soft:#c4cdd8;--muted:#8b98a8;--bad:#ff5a5f;--fc:#3ddc84;--per:#9aa6b4;--tr:#d8c9a3;--rk:#ff8a8d;--bay:#4cc9f0;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"IBM Plex Sans",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg)}
+body{color:var(--text);font:17px/1.6 var(--sans);overflow-x:clip}
+section{padding:clamp(40px,6vw,88px) max(5vw,16px);border-bottom:1px solid var(--line)}
+section.alt{background:var(--band)}
+.w{max-width:1100px;margin:0 auto}
+h1{font-size:clamp(34px,5vw,52px);line-height:1.05;margin:0 0 18px;font-weight:700}
+h2{font-size:clamp(28px,3.6vw,40px);line-height:1.1;margin:0 0 14px;font-weight:700}
+h3{font-size:19px;margin:34px 0 6px;font-weight:600}
+p{margin:0 0 14px;max-width:68ch;color:var(--soft)}
+.kick{font:500 14px var(--mono);color:var(--muted);margin-bottom:10px}
+.lede{font-size:19px;color:var(--soft);max-width:62ch}
+.hyps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:34px}
+.hyp{border-top:3px solid var(--line);padding-top:16px}
+.hyp .n{font:500 14px var(--mono);color:var(--muted)}
+.hyp .s{font-size:21px;line-height:1.35;margin:6px 0 10px;color:var(--text)}
+.hyp .v{font:500 14px var(--mono)}
+.flow{display:flex;align-items:stretch;gap:0;margin:22px 0 8px;flex-wrap:wrap}
+.step{flex:1 1 200px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.step b{display:block;font-size:16px;margin-bottom:4px}
+.step span{font-size:14px;color:var(--muted);line-height:1.45;display:block}
+.arrow{flex:0 0 36px;display:grid;place-items:center;color:var(--muted);font-size:22px}
+.facts{display:flex;flex-wrap:wrap;gap:8px 26px;font:14px var(--mono);color:var(--muted);margin:14px 0 0}
+.facts b{color:var(--text);font-weight:500}
+.fig{position:relative;height:340px;margin-top:10px}
+.fig.s{height:280px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font-family:var(--mono);font-size:13px;fill:var(--muted)}
+.cap{font:13px var(--mono);color:var(--muted);margin-top:6px}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;margin:26px 0 8px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.kpi{padding:18px 18px 18px 0}
+.kpi+.kpi{padding-left:18px;border-left:1px solid var(--line)}
+.kpi .l{font-size:14px;color:var(--muted)}
+.kpi .b{font:500 clamp(28px,3.4vw,38px)/1.1 var(--mono);margin:4px 0}
+.kpi .c{font:13px var(--mono);color:var(--muted)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.verdict{display:inline-block;font:600 15px var(--sans);padding:5px 12px;border-radius:6px;margin-bottom:14px}
+.yes{background:rgba(61,220,132,.14);color:var(--fc)}
+.no{background:rgba(255,90,95,.14);color:var(--bad)}
+.next{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;margin-top:24px}
+.next div{border-top:1px solid var(--line);padding-top:12px}
+.next b{display:block;margin-bottom:4px}
+.next span{font-size:15px;color:var(--muted)}
+.key{font:13px var(--mono);color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:4px}
+@media(max-width:760px){.hyps,.two,.next{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:minmax(0,1fr)}.kpi+.kpi{padding-left:0;border-left:0;border-top:1px solid var(--line)}.arrow{flex-basis:100%;height:26px;transform:rotate(90deg)}.fig{height:280px}}
+</style></head><body>
+
+<section>
+  <div class="w">
+    <div class="kick">IOH testbed · sprint 11-12 · validation results</div>
+    <h1>Beyond a single risk number: forecasting MAP, and knowing when to doubt it</h1>
+    <p class="lede">Our models so far give one number: the chance that MAP falls below 65 in the next few minutes. Two experiments asked whether a model can say more.</p>
+    <div class="hyps">
+      <div class="hyp"><div class="n">Experiment 1 · hypothesis</div><div class="s">A GRU can forecast arterial MAP for the next 10 minutes, as a most likely path with an 80% band, more accurately than simple extrapolation, and the forecast predicts hypotension at least as well as a model trained only for that.</div><div class="v" style="color:var(--fc)">Supported, with one caveat</div></div>
+      <div class="hyp"><div class="n">Experiment 2 · hypothesis</div><div class="s">A Bayesian last layer gives each risk from the cuff-only GRU an uncertainty range that is wider when the prediction is less reliable, at almost no extra cost.</div><div class="v" style="color:var(--bad)">Not supported</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="w">
+    <div class="kick">Experiment 1 · setup</div>
+    <h2>Predict the next 10 minutes of MAP, not just a yes or no</h2>
+    <div class="flow">
+      <div class="step"><b>The case so far</b><span>every 30 s since the start: arterial MAP, cuff, monitor, patient data</span></div>
+      <div class="arrow">→</div>
+      <div class="step"><b>GRU memory</b><span>the same network as our arterial risk model, trained from scratch</span></div>
+      <div class="arrow">→</div>
+      <div class="step"><b>20 future steps × 7 percentiles</b><span>a most likely path and bands, for every 30 s up to 10 min</span></div>
+      <div class="arrow">→</div>
+      <div class="step"><b>Hypotension risk</b><span>read off the fan: the chance the path dips below 65</span></div>
+    </div>
+    <div class="fig" id="f-example"></div>
+    <div class="cap" id="c-example"></div>
+    <div class="facts"><span>patients with an arterial line: <b>800</b> cases</span><span>train / validation: <b>484 / 173</b></span><span>target: <b>1-min median arterial MAP</b></span><span>compared with: <b>MAP stays the same</b>, <b>straight line</b>, <b>risk-only GRU</b></span></div>
+  </div>
+</section>
+
+<section>
+  <div class="w">
+    <div class="kick">Experiment 1 · results</div>
+    <span class="verdict yes">Supported, with one caveat</span>
+    <h2>The forecast is closer, sharper, and predicts hypotension better</h2>
+    <div class="kpis" id="k1"></div>
+    <div class="two">
+      <div><h3>Forecast error grows slowly with distance</h3><p>Median distance from the true MAP. A straight line through recent readings is far worse than assuming nothing changes.</p><div class="fig s" id="f-mae"></div></div>
+      <div><h3>Its risk beats the model trained only for risk</h3><p>AUPRC with 95% confidence interval. Learning the whole path gives the network more to learn from than yes or no labels.</p><div class="fig s" id="f-auprc"></div><div class="key" id="key-auprc"></div></div>
+    </div>
+    <h3>The caveat: before a drop, the band is too optimistic</h3>
+    <p>Overall the 80% band holds the truth about 80% of the time. In the 5 minutes before a real drop it holds it only about half the time, and the truth falls below the band far more often than the intended 10%. Part of this is unavoidable, because those moments are picked by their outcome; recalibrating by MAP level did not change it.</p>
+    <div class="fig s" id="f-cover"></div>
+    <div class="key"><span style="color:var(--per)">MAP stays the same</span><span style="color:var(--tr)">straight line</span><span style="color:var(--fc)">forecast GRU</span><span>· 5 min ahead</span></div>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="w">
+    <div class="kick">Experiment 2 · setup</div>
+    <h2>Turn the risk into a range</h2>
+    <div class="flow">
+      <div class="step"><b>Cuff-only GRU</b><span>our best cuff-only model, already trained, left unchanged</span></div>
+      <div class="arrow">→</div>
+      <div class="step"><b>Last layer, made Bayesian</b><span>129 weights per horizon, each a range of plausible values instead of one (Laplace approximation)</span></div>
+      <div class="arrow">→</div>
+      <div class="step"><b>Risk ± 90% range</b><span>closed formula, microseconds per prediction</span></div>
+    </div>
+    <div class="fig" id="f-bayes"></div>
+    <div class="cap" id="c-bayes"></div>
+    <div class="facts"><span>cuff-only patients: <b>800</b> cases (+484 arterial-line training cases)</span><span>validation moments: <b>31,821</b></span><span>label: <b>cuff MAP &lt; 65</b> within 5 / 10 min</span><span>compared with: <b>the spread of 3 training runs</b></span></div>
+  </div>
+</section>
+
+<section>
+  <div class="w">
+    <div class="kick">Experiment 2 · results</div>
+    <span class="verdict no">Not supported</span>
+    <h2>The ranges are thin, and they widen in the wrong places</h2>
+    <div class="kpis" id="k2"></div>
+    <div class="two">
+      <div><h3>More unsure does not mean more wrong</h3><p>How well the model ranks moments (AUROC) within each fifth of its uncertainty, at 5 minutes. If the ranges were useful, the most unsure fifth would score worst. It scores best: the range is widest in quiet, low-risk moments. Dashed line: chance.</p><div class="fig s" id="f-quint"></div></div>
+      <div><h3>It does not match where the runs disagree</h3><p>Training the same GRU three times gives three slightly different risks. Their spread is a common measure of a model's own uncertainty. The Bayesian range has no relation to it.</p><div class="kpis" style="grid-template-columns:minmax(0,1fr);margin-top:14px" id="k2b"></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="alt">
+  <div class="w">
+    <div class="kick">What this means</div>
+    <h2>Keep the forecast, drop the Bayesian layer</h2>
+    <div class="next">
+      <div><b>The forecast is worth showing</b><span>A fan of MAP is as accurate as our risk number and easier for a clinician to read. The band before drops needs work before it is shown at the bedside.</span></div>
+      <div><b>Forecasting is a better teacher</b><span>Next: train a cuff-only GRU to forecast arterial MAP first, then predict the cuff label. The arterial line would help in training even for patients without one.</span></div>
+      <div><b>Uncertainty from ensembles</b><span>For "the model is unsure here", use several training runs instead. A full Bayesian network would take about two weeks to train on this laptop.</span></div>
+    </div>
+    <p class="cap" style="margin-top:30px">All numbers are on validation patients; the test set is untouched. Arterial labels may include some flush artefacts, which are being checked.</p>
+  </div>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const COL={persistence:'#9aa6b4',trend:'#d8c9a3',fc:'#3ddc84',art_gru:'#ff8a8d',bayes:'#4cc9f0'};
+const NAME={persistence:'MAP stays the same',trend:'Straight line',fc:'Forecast GRU',art_gru:'Risk-only GRU'};
+const f2=v=>v.toFixed(2),f3=v=>v.toFixed(3),pc=v=>Math.round(v*100)+'%';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let C,P;
+Promise.all([fetch('case.json').then(r=>r.json()),fetch('perf.json').then(r=>r.json())]).then(([c,p])=>{C=c;P=p;start();}).catch(e=>{$('f-example').textContent='data failed to load: '+e;});
+
+function kpis(id,rows){$(id).innerHTML=rows.map(([l,b,c,col])=>`<div class="kpi"><div class="l">${l}</div><div class="b" style="color:${col||'var(--text)'}">${b}</div><div class="c">${c}</div></div>`).join('');}
+function frame(el,ymin,ymax,yt,fmt,o={}){
+  const W=el.clientWidth,H=el.clientHeight,L=o.L??46,R=o.R??14,T=o.T??14,B=o.B??28;
+  const y=v=>T+(1-(Math.min(ymax,Math.max(ymin,v))-ymin)/(ymax-ymin))*(H-T-B);
+  let s=`<svg viewBox="0 0 ${W} ${H}">`;
+  yt.forEach(v=>{s+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-8}" y="${y(v)+4}" text-anchor="end">${fmt(v)}</text>`;});
+  return {s,y,W,H,L,R,T,B};
+}
+function bars(el,groups,ymax,yt,fmt,ref){
+  const a=frame(el,0,ymax,yt,fmt);let s=a.s;
+  if(ref) s+=`<line x1="${a.L}" x2="${a.W-a.R}" y1="${a.y(ref.v)}" y2="${a.y(ref.v)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="4 4"/><text x="${ref.left?a.L+6:a.W-a.R}" y="${a.y(ref.v)-6}" text-anchor="${ref.left?'start':'end'}" style="fill:var(--text)">${ref.label}</text>`;
+  const gw=(a.W-a.L-a.R)/groups.length;
+  groups.forEach((g,gi)=>{const n=g.bars.length,bw=Math.min(60,(gw-24)/n),gx=a.L+gi*gw+(gw-bw*n)/2;
+    g.bars.forEach((b,j)=>{const x=gx+j*bw+3,w=bw-6;
+      s+=`<rect x="${x}" y="${a.y(b.v)}" width="${w}" height="${a.y(0)-a.y(b.v)}" rx="3" fill="${b.col}"/>`;
+      if(b.lo!=null) s+=`<line x1="${x+w/2}" x2="${x+w/2}" y1="${a.y(b.lo)}" y2="${a.y(b.hi)}" stroke="#fff" stroke-width="2"/>`;
+      s+=`<text x="${x+w/2}" y="${a.y(b.hi??b.v)-7}" text-anchor="middle" style="fill:var(--text)">${b.t}</text>`;});
+    s+=`<text x="${a.L+gi*gw+gw/2}" y="${a.H-7}" text-anchor="middle" style="fill:var(--text)">${g.label}</text>`;});
+  el.innerHTML=s+'</svg>';
+}
+/* ---- experiment 1 example: the fan at one moment, with what happened ---- */
+function example(){
+  const el=$('f-example'),i=C.t.indexOf(C.t_default),now=C.t[i],t0=now-1800,t1=now+660;
+  const a=frame(el,40,140,[60,80,100,120,140],v=>v,{R:150});
+  const x=t=>a.L+(t-t0)/(t1-t0)*(a.W-a.L-a.R),xn=x(now),y=a.y;let s=a.s;
+  s+=`<rect x="${xn}" y="${a.T}" width="${x(t1)-xn}" height="${a.H-a.T-a.B}" fill="#fff" fill-opacity=".03"/>`;
+  s+=`<line x1="${a.L}" x2="${x(t1)}" y1="${y(65)}" y2="${y(65)}" stroke="var(--bad)" stroke-opacity=".7" stroke-dasharray="4 4"/><text x="${x(t1)+10}" y="${y(65)+4}" style="fill:var(--bad)">65 mmHg</text>`;
+  const f=C.fans.fc[i],cur=C.art[i],tt=f.map((_,k)=>now+30*(k+1)),Pq=q=>[[xn,y(cur)]].concat(tt.map((t,k)=>[x(t),y(f[k][q])]));
+  const poly=(A,B)=>`M${A.concat(B.slice().reverse()).map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}Z`;
+  s+=`<path d="${poly(Pq(0),Pq(4))}" fill="var(--fc)" fill-opacity=".16"/><path d="${poly(Pq(1),Pq(3))}" fill="var(--fc)" fill-opacity=".24"/>`;
+  s+=`<path d="M${Pq(2).map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}" fill="none" stroke="var(--fc)" stroke-width="2.5"/>`;
+  const line=(from,to,dash)=>{let d='',p=false;C.t.forEach((t,j)=>{const v=C.art[j];if(v==null||t<from||t>to){p=false;return;}d+=(p?'L':'M')+x(t).toFixed(1)+' '+y(v).toFixed(1);p=true;});return `<path d="${d}" fill="none" stroke="var(--bad)" stroke-width="2" ${dash?'stroke-dasharray="2 5" stroke-linecap="round"':''}/>`;};
+  s+=line(t0,now,false)+line(now,now+600,true);
+  C.cuff.t.forEach((t,j)=>{if(t>=t0&&t<=now)s+=`<circle cx="${x(t)}" cy="${y(C.cuff.map[j])}" r="3.5" fill="var(--bg)" stroke="#e6edf3" stroke-width="1.5"/>`;});
+  s+=`<line x1="${xn}" x2="${xn}" y1="${a.T}" y2="${a.H-a.B}" stroke="#fff" stroke-width="1.5"/>`;
+  [[-1800,'−30 min'],[-1200,'−20'],[-600,'−10'],[0,'now'],[300,'+5'],[600,'+10']].forEach(([d,l])=>{s+=`<text x="${x(now+d)}" y="${a.H-7}" text-anchor="middle" style="${d?'':'fill:var(--text)'}">${l}</text>`;});
+  const lx=x(t1)+10,e=k=>y(f[19][k]);
+  s+=`<text x="${lx}" y="${e(4)+4}" style="fill:var(--fc)">80% band</text><text x="${lx}" y="${e(2)+4}" style="fill:var(--fc)">most likely</text>`;
+  let fut=null;C.t.forEach((t,j)=>{if(t>now&&t<=now+600&&C.art[j]!=null&&(fut==null||C.art[j]<fut[1]))fut=[t,C.art[j]];});
+  if(fut) s+=`<text x="${x(fut[0])+8}" y="${y(fut[1])+16}" style="fill:var(--bad)">what happened: ${Math.round(fut[1])}</text>`;
+  s+=`<text x="${a.L+8}" y="${a.T+14}" style="fill:var(--bad)">arterial MAP</text><text x="${a.L+8}" y="${a.T+32}" style="fill:#e6edf3">○ cuff reading</text>`;
+  el.innerHTML=s+'</svg>';
+  $('c-example').textContent=`A validation patient never trained on (case ${C.caseid}, minute ${Math.round(now/60)}). MAP ${cur} and falling; the forecast gives a ${pc(C.risk_fan[i][0])} chance of dropping below 65 within 5 minutes. It did.`;
+}
+function mae(){
+  const el=$('f-mae'),m=P.forecast.models,a=frame(el,0,16,[0,4,8,12,16],v=>v,{R:170});let s=a.s;
+  const x=v=>a.L+(v-.5)/9.5*(a.W-a.L-a.R);
+  [1,5,10].forEach(v=>{s+=`<text x="${x(v)}" y="${a.H-7}" text-anchor="middle">${v} min ahead</text>`;});
+  let ly=-99;['trend','persistence','fc'].forEach(k=>{const v=m[k].mae;
+    s+=`<path d="${v.map((u,j)=>(j?'L':'M')+x((j+1)/2).toFixed(1)+' '+a.y(u).toFixed(1)).join('')}" fill="none" stroke="${COL[k]}" stroke-width="${k==='fc'?3:2}"/>`;
+    const yy=Math.max(a.y(v[19])+4,ly+17);ly=yy;s+=`<text x="${x(10)+8}" y="${yy}" style="fill:${COL[k]}">${{trend:'Straight line',persistence:'Stays the same',fc:'Forecast GRU'}[k]} ${v[19].toFixed(1)}</text>`;});
+  el.innerHTML=s+'</svg>';
+}
+function auprc(){
+  const ks=['persistence','art_gru','fc'];
+  bars($('f-auprc'),[300,600].map(h=>({label:`within ${h/60} min`,bars:ks.map(k=>{const r=P.risk[h][k];return {v:r.auprc,lo:r.ci[0],hi:r.ci[1],col:COL[k],t:f2(r.auprc)};})})),.6,[0,.2,.4,.6],f2);
+  $('key-auprc').innerHTML=ks.map(k=>`<span style="color:${COL[k]}">${NAME[k]}</span>`).join('');
+}
+function cover(){
+  const m=P.forecast.models,ks=['persistence','trend','fc'];
+  bars($('f-cover'),[['stable moments','stable_300'],['before a drop','drop_300']].map(([l,k])=>({label:l,bars:ks.map(q=>({v:m[q].drop[k].cover,col:COL[q],t:pc(m[q].drop[k].cover)}))})),1,[0,.2,.4,.6,.8,1],pc,{v:.8,label:'should be 80%'});
+}
+/* ---- experiment 2 example: risk with its range over the case ---- */
+function bayesEx(){
+  const el=$('f-bayes'),b=C.bayes[600][0],t0=2400,t1=6600;
+  const a=frame(el,0,1,[0,.25,.5,.75,1],pc);let s=a.s;
+  const x=t=>a.L+(t-t0)/(t1-t0)*(a.W-a.L-a.R);
+  const js=C.t.map((t,j)=>j).filter(j=>C.t[j]>=t0&&C.t[j]<=t1&&b.plain[j]!=null);
+  s+=`<path d="M${js.map(j=>x(C.t[j]).toFixed(1)+' '+a.y(b.hi[j]).toFixed(1)).join('L')}L${js.slice().reverse().map(j=>x(C.t[j]).toFixed(1)+' '+a.y(b.lo[j]).toFixed(1)).join('L')}Z" fill="var(--bay)" fill-opacity=".3"/>`;
+  s+=`<path d="M${js.map(j=>x(C.t[j]).toFixed(1)+' '+a.y(b.plain[j]).toFixed(1)).join('L')}" fill="none" stroke="var(--bay)" stroke-width="2"/>`;
+  C.t.forEach((t,j)=>{if(t>=t0&&t<=t1&&C.y_cuff[j][1]===1)s+=`<rect x="${x(t)}" y="${a.y(0)-6}" width="${Math.max(2,x(t0+30)-x(t0))}" height="6" fill="var(--bad)"/>`;});
+  C.cuff.t.forEach((t,j)=>{if(t>=t0&&t<=t1)s+=`<line x1="${x(t)}" x2="${x(t)}" y1="${a.T}" y2="${a.T+8}" stroke="#e6edf3" stroke-opacity=".6"/>`;});
+  for(let t=Math.ceil(t0/1200)*1200;t<=t1;t+=1200)s+=`<text x="${x(t)}" y="${a.H-7}" text-anchor="middle">${t/60} min</text>`;
+  s+=`<text x="${a.L+8}" y="${a.T+26}" style="fill:var(--bay)">risk MAP &lt; 65 within 10 min, with 90% range</text><text x="${a.L+8}" y="${a.T+44}" style="fill:var(--bad)">▬ hypotension followed (cuff label)</text><text x="${a.W-a.R}" y="${a.T+20}" text-anchor="end">| cuff readings</text>`;
+  el.innerHTML=s+'</svg>';
+  $('c-bayes').textContent=`The same patient, case ${C.caseid}, minutes 40 to 110. The range is visible at the 10-minute horizon; at 5 minutes it is usually about one percentage point wide.`;
+}
+function quint(){
+  const q=P.bayes[300].quintiles;
+  bars($('f-quint'),q.map((e,j)=>({label:['most sure','','middle','','least sure'][j],bars:[{v:e.auroc,col:'#4cc9f0',t:f2(e.auroc)}]})),1,[0,.25,.5,.75,1],f2,{v:.5,label:''});
+}
+function start(){
+  const r5=P.risk[300],d=P.risk.diff_fc_minus_art_gru,m=P.forecast.models;
+  kpis('k1',[['error 5 min ahead',`${m.fc.mae[9].toFixed(1)} mmHg`,`vs ${m.persistence.mae[9].toFixed(1)} if MAP stays the same`,'var(--fc)'],
+    ['80% band width, 5 min',`${Math.round(m.fc.width[9])} mmHg`,`vs ${Math.round(m.persistence.width[9])} · holds the truth ${pc(m.fc.cover[9])}`,'var(--fc)'],
+    ['hypotension AUPRC, 5 min',`${f3(r5.fc.auprc)}`,`vs ${f3(r5.art_gru.auprc)} risk-only · +${f3(d[300].diff)} [${f3(d[300].ci95[0])}, ${f3(d[300].ci95[1])}]`,'var(--fc)']]);
+  const b5=P.bayes[300],b10=P.bayes[600],s5=b5.seeds[0],s10=b10.seeds[0];
+  kpis('k2',[['AUPRC, 5 / 10 min',`${f3(s5.auprc_plain)} → ${f3(s5.auprc_laplace)}`,`10 min: ${f3(s10.auprc_plain)} → ${f3(s10.auprc_laplace)} · no change`,'var(--bay)'],
+    ['typical 90% range, 5 min',`±${Math.round(b5.width_median*50*10)/10} pts`,`10 min: about ±${Math.round(b10.width_median*50)} pts, varies 2× between runs`,'var(--bay)'],
+    ['extra cost per prediction','~0','one small matrix product','var(--bay)']]);
+  kpis('k2b',[['rank correlation with the 3 runs\' spread',`${b5.spearman.toFixed(2)}`,'0 = unrelated · 1 = same ranking','var(--bay)']]);
+  const draw=()=>{example();mae();auprc();cover();bayesEx();quint();};
+  const ro=new ResizeObserver(draw);['f-example','f-mae','f-auprc','f-cover','f-bayes','f-quint'].forEach(id=>ro.observe($(id)));
+  draw();
+}
+}
+</script>
+</body></html>
