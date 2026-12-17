@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IOH forecast explainer</title>
+<meta name="claude:search" content="A dark patient-monitor style page that replays one anaesthetic and shows how four blood pressure models see it: three draw a fan chart of arterial pressure over the next ten minutes, one gives a hypotension risk with an uncertainty range. A time scrubber moves through the case. A second view compares the models' validation performance in four charts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--panel:#121922;--panel2:#0f151d;--line:#1f2a37;--text:#e6edf3;--muted:#8b98a8;--bad:#ff5a5f;--accent:#4cc9f0;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"IBM Plex Sans",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:14px/1.45 var(--sans);overflow-x:clip}
+.app{display:flex;flex-direction:column;height:100%}
+.top{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.brand{font-weight:600;font-size:15px}
+.sub{font-family:var(--mono);font-size:13px;color:var(--muted)}
+.sub b{color:var(--text);font-weight:500}
+select{background:#0b1118;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:13px var(--mono);color:var(--text);min-height:36px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{background:transparent;border:0;color:var(--muted);font:13px var(--mono);padding:6px 12px;cursor:pointer;min-height:36px}
+.seg button[aria-pressed=true]{background:#1b2531;color:var(--text)}
+.view{flex:1;min-height:0;padding:10px;display:grid;gap:10px}
+#how{grid-template-columns:minmax(0,1fr) 340px}
+#perf{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:0;display:flex;flex-direction:column;padding:12px 14px}
+.fig{position:relative;flex:1;min-height:220px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font-family:var(--mono);font-size:12px;fill:var(--muted)}
+.scrub{display:flex;gap:10px;align-items:center;padding-top:8px}
+.scrub input{flex:1;accent-color:#e6edf3;min-height:32px}
+.play{background:#1b2531;border:1px solid var(--line);color:var(--text);border-radius:6px;min-width:44px;min-height:36px;cursor:pointer;font:13px var(--mono)}
+.read{gap:16px;overflow:auto}
+.rname{font-weight:600;font-size:17px;display:flex;gap:8px;align-items:center}
+.lbl{font:12px var(--mono);color:var(--muted);margin-bottom:6px}
+.pills{display:flex;flex-wrap:wrap;gap:6px}
+.pill{font:12px var(--mono);padding:3px 9px;border-radius:12px;border:1px solid var(--line);color:#4a5868}
+.pill.on{color:var(--text);border-color:#5a6a7c;background:#1b2531}
+.does{font-size:14px;color:#c4cdd8}
+.num{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;align-items:baseline}
+.num .k{font:12px var(--mono);color:var(--muted)}
+.num .v{font:500 22px var(--mono)}
+.num .v small{font:13px var(--mono);color:var(--muted);margin-left:8px}
+.ibar{position:relative;height:10px;background:#1b2531;border-radius:5px;margin-top:4px}
+.ibar i{position:absolute;top:0;bottom:0;border-radius:5px}
+.ibar b{position:absolute;top:-3px;width:2px;height:16px;background:#fff}
+.note{font-size:13px;color:var(--muted)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%}
+.ptl{font-weight:600;font-size:14px}
+.sel-bayes{}
+.pst{font:12px var(--mono);color:var(--muted);margin:2px 0 6px}
+.bar{display:flex;gap:8px;padding:8px 10px;border-top:1px solid var(--line);background:var(--panel2);flex-wrap:wrap}
+.mb{flex:1 1 150px;min-height:48px;display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--text);font:500 14px var(--sans);text-align:left}
+.mb:hover{border-color:#3a4a5c}
+.mb[aria-pressed=true]{border-color:var(--text);background:#16202b}
+.tg{flex:0 1 210px;min-height:48px;display:flex;gap:10px;align-items:center;background:transparent;border:1px dashed #3a4a5c;border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--text);font:500 14px var(--sans)}
+.tg .k{width:32px;height:18px;border-radius:9px;background:#1b2531;position:relative;flex:none}
+.tg .k::after{content:"";position:absolute;top:3px;left:3px;width:12px;height:12px;border-radius:50%;background:#c9d3de;transition:left .2s}
+.tg[aria-checked=true] .k{background:var(--bad)}
+.tg[aria-checked=true] .k::after{left:17px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:900px){html,body{height:auto}.app{height:auto}#how,#perf{grid-template-columns:minmax(0,1fr);grid-template-rows:none}.fig{height:340px;flex:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<div class="app">
+  <div class="top">
+    <span class="brand">IOH forecast explainer</span>
+    <select id="view" aria-label="View"><option value="how">How it works</option><option value="performance">Performance</option></select>
+    <span class="seg" id="hseg"><button data-h="300" aria-pressed="true">5 min</button><button data-h="600" aria-pressed="false">10 min</button></span>
+    <span class="sub" id="sub">loading…</span>
+  </div>
+  <div class="view" id="how">
+    <div class="panel">
+      <div class="fig" id="mon"></div>
+      <div class="scrub"><button class="play" id="play" aria-label="Play">▶</button><input type="range" id="scrub" min="0" max="1" value="0" aria-label="Moment in the case"><span class="sub" id="clock"></span></div>
+    </div>
+    <div class="panel read" id="read"></div>
+  </div>
+  <div class="view" id="perf" hidden>
+    <div class="panel"><div class="ptl">Forecast error</div><div class="pst">median distance from the true MAP, mmHg</div><div class="fig" id="p-mae"></div></div>
+    <div class="panel"><div class="ptl">Does the 80% band hold the truth?</div><div class="pst" id="s-cover"></div><div class="fig" id="p-cover"></div></div>
+    <div class="panel"><div class="ptl">Predicting hypotension</div><div class="pst" id="s-auprc"></div><div class="fig" id="p-auprc"></div></div>
+    <div class="panel"><div class="ptl">Bayesian GRU: its uncertainty does not flag mistakes</div><div class="pst" id="s-bayes"></div><div class="fig" id="p-bayes"></div></div>
+  </div>
+  <div class="bar" id="bar">
+    <button class="mb" data-k="persistence"><i class="dot" style="background:#9aa6b4"></i>Stays the same</button>
+    <button class="mb" data-k="trend"><i class="dot" style="background:#d8c9a3"></i>Straight line</button>
+    <button class="mb" data-k="fc"><i class="dot" style="background:#3ddc84"></i>Forecast GRU</button>
+    <button class="mb" data-k="bayes"><i class="dot" style="background:#4cc9f0"></i>Bayesian GRU</button>
+    <button class="tg" id="reveal" role="switch" aria-checked="false"><span class="k"></span><span>Show what happened</span></button>
+  </div>
+</div>
+<script>
+{
+const MC={persistence:'#9aa6b4',trend:'#d8c9a3',fc:'#3ddc84',art_gru:'#ff8a8d',bayes:'#4cc9f0'};
+const NAME={persistence:'Stays the same',trend:'Straight line',fc:'Forecast GRU',art_gru:'Risk-only GRU',bayes:'Bayesian GRU'};
+const FAN=['persistence','trend','fc'];
+const SRC=['arterial MAP','cuff','monitor','patient'];
+const INFO={
+  persistence:{reads:[0],does:'Assumes the arterial MAP stays where it is now. The band is how far MAP has typically moved in training patients.'},
+  trend:{reads:[0],does:'Draws a straight line through the last 5 minutes of arterial MAP and extends it. Same kind of band.'},
+  fc:{reads:[0,1,2,3],does:'A GRU reads the whole case so far and predicts the next 10 minutes directly: a most likely path and a band around it.'},
+  bayes:{reads:[1,2,3],does:'The cuff-only GRU gives a hypotension risk. Its last layer has a range of plausible weights instead of one, which turns the risk into a range.'}};
+let C,P,sel='fc',H=300,reveal=false,i=0,timer=null,view=location.hash==='#performance'?'performance':'how';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mm=s=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
+const pc=p=>p==null?'--':Math.round(p*100)+'%';
+const f2=v=>v.toFixed(2),f3=v=>v.toFixed(3);
+Promise.all([fetch('case.json').then(r=>r.json()),fetch('perf.json').then(r=>r.json())]).then(([c,p])=>{C=c;P=p;init();}).catch(e=>{$('sub').textContent='data failed to load: '+e;});
+
+function riskQ(q){ // quantiles 10/25/50/75/90 -> P(MAP<65)
+  if(q[2]==null) return null;
+  const Q=[.1,.25,.5,.75,.9],x=65;
+  if(x<=q[0]) return .1*Math.exp(-(q[0]-x)/(Math.max(q[1]-q[0],.5)/Math.log(2.5)));
+  if(x>=q[4]) return 1-.1*Math.exp(-(x-q[4])/(Math.max(q[4]-q[3],.5)/Math.log(2.5)));
+  for(let k=1;k<5;k++) if(x<q[k]) return Q[k-1]+(x-q[k-1])/Math.max(q[k]-q[k-1],1e-6)*(Q[k]-Q[k-1]);
+}
+function fanRisk(k,j,h){
+  if(k==='fc') return C.risk_fan[j][h===300?0:1];
+  const f=C.fans[k][j];let m=null;
+  for(let s=1;s<h/30;s++){const r=riskQ(f[s]);if(r!=null)m=Math.max(m??0,r);}return m;
+}
+function init(){
+  const n=C.t.length,s=$('scrub');s.max=n-1;
+  i=Math.max(0,C.t.indexOf(C.t_default));s.value=i;
+  s.oninput=()=>{i=+s.value;render();};
+  $('play').onclick=()=>{if(timer){clearInterval(timer);timer=null;$('play').textContent='▶';return;}$('play').textContent='❚❚';timer=setInterval(()=>{i=(i+1)%n;s.value=i;render();},200);};
+  const vs=$('view');vs.value=view;vs.onchange=()=>{view=vs.value;try{history.replaceState(null,'',view==='performance'?'#performance':'#');}catch(e){}render();};
+  addEventListener('hashchange',()=>{view=location.hash==='#performance'?'performance':'how';vs.value=view;render();});
+  document.querySelectorAll('#hseg button').forEach(b=>b.onclick=()=>{H=+b.dataset.h;render();});
+  document.querySelectorAll('.mb').forEach(b=>b.onclick=()=>{sel=b.dataset.k;render();});
+  $('reveal').onclick=()=>{reveal=!reveal;render();};
+  const ro=new ResizeObserver(()=>render());['mon','p-mae','p-cover','p-auprc','p-bayes'].forEach(id=>ro.observe($(id)));
+  render();
+}
+function render(){
+  if(!C) return;
+  const perf=view==='performance';
+  $('how').hidden=perf;$('perf').hidden=!perf;$('bar').hidden=perf;$('hseg').hidden=!perf;
+  document.querySelectorAll('#hseg button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.h===H));
+  document.querySelectorAll('.mb').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===sel));
+  $('reveal').setAttribute('aria-checked',reveal);
+  if(perf){renderPerf();return;}
+  const st=C.static;
+  $('sub').innerHTML=`patient <b>${esc(C.caseid)}</b> · ${esc(st.age)} y · ASA ${esc(st.asa)} · validation patient, never trained on`;
+  $('clock').textContent=mm(C.t[i]);
+  monitor();readout();
+}
+/* ---------- the monitor ---------- */
+function monitor(){
+  const el=$('mon'),W=el.clientWidth,Hh=el.clientHeight,now=C.t[i],fan=FAN.includes(sel);
+  const t0=now-1800,t1=now+720,L=38,R=40,T=10,B=24;
+  const x=t=>L+(t-t0)/(t1-t0)*(W-L-R),xn=x(now);
+  const lo=40,hi=150,y=v=>T+(1-(Math.min(hi,Math.max(lo,v))-lo)/(hi-lo))*(Hh-T-B);
+  let o=`<svg viewBox="0 0 ${W} ${Hh}"><defs><clipPath id="cl"><rect x="${L}" y="0" width="${W-L-R}" height="${Hh}"/></clipPath></defs>`;
+  o+=`<rect x="${xn}" y="${T}" width="${W-R-xn}" height="${Hh-T-B}" fill="#fff" fill-opacity=".025"/>`;
+  [60,80,100,120,140].forEach(v=>{o+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`;});
+  o+=`<line x1="${L}" x2="${W-R}" y1="${y(65)}" y2="${y(65)}" stroke="var(--bad)" stroke-opacity=".6" stroke-dasharray="4 4"/><text x="${W-R+6}" y="${y(65)+4}" style="fill:var(--bad)">65</text>`;
+  o+=`<g clip-path="url(#cl)">`;
+  const path=(from,to,dash)=>{let d='',p=false;C.t.forEach((t,j)=>{const v=C.art[j];if(v==null||t<from||t>to){p=false;return;}d+=(p?'L':'M')+x(t).toFixed(1)+' '+y(v).toFixed(1);p=true;});return `<path d="${d}" fill="none" stroke="var(--bad)" stroke-width="2" ${dash?'stroke-dasharray="2 4" stroke-linecap="round"':''} opacity="${fan?1:.3}"/>`;};
+  o+=path(t0-60,now,false);
+  if(reveal) o+=path(now,t1,true);
+  C.cuff.t.forEach((t,j)=>{if(t<t0||t>t1||(!reveal&&t>now))return;o+=`<circle cx="${x(t)}" cy="${y(C.cuff.map[j])}" r="${fan?3:5}" fill="${fan?'#0b0f14':'#e6edf3'}" stroke="#e6edf3" stroke-width="1.5" opacity="${fan?.6:1}"/>`;});
+  if(fan){const f=C.fans[sel][i],col=MC[sel];
+    if(f[0][2]!=null){const tt=f.map((_,k)=>now+30*(k+1)),cur=C.art[i];
+      const P=q=>tt.map((t,k)=>[x(t),y(f[k][q])]),s0=cur!=null?[[xn,y(cur)]]:[];
+      const band=(a,b,op)=>{const A=s0.concat(P(a)),Bb=P(b).reverse().concat(s0);o+=`<path d="M${A.concat(Bb).map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}Z" fill="${col}" fill-opacity="${op}"/>`;};
+      band(0,4,.18);band(1,3,.25);
+      o+=`<path d="M${s0.concat(P(2)).map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join('L')}" fill="none" stroke="${col}" stroke-width="2.5"/>`;
+    }}
+  o+=`</g>`;
+  o+=`<line x1="${xn}" x2="${xn}" y1="${T}" y2="${Hh-B}" stroke="#fff" stroke-width="1.5"/>`;
+  [[-1800,'−30 min'],[-1200,'−20'],[-600,'−10'],[0,'now'],[300,'+5'],[600,'+10']].forEach(([d,l])=>{o+=`<text x="${x(now+d)}" y="${Hh-6}" text-anchor="middle" style="${d===0?'fill:var(--text)':''}">${l}</text>`;});
+  o+=`<text x="${L+8}" y="${T+16}" style="fill:var(--bad)">arterial MAP</text><text x="${L+8}" y="${T+32}" style="fill:#e6edf3">○ cuff reading</text>`;
+  el.innerHTML=o+'</svg>';
+}
+/* ---------- the readout ---------- */
+function readout(){
+  const k=sel,inf=INFO[k];
+  let o=`<div class="rname"><i class="dot" style="background:${MC[k]}"></i>${NAME[k]}</div>`;
+  o+=`<div><div class="lbl">reads</div><div class="pills">${SRC.map((s,j)=>`<span class="pill ${inf.reads.includes(j)?'on':''}">${s}</span>`).join('')}</div></div>`;
+  o+=`<div class="does">${inf.does}</div>`;
+  if(FAN.includes(k)){
+    const f=C.fans[k][i];
+    if(f[0][2]==null) o+=`<div class="note">No arterial reading at this moment, so no forecast.</div>`;
+    else{
+      o+=`<div><div class="lbl">MAP ahead · most likely, 80% band</div><div class="num">${[5,10].map(m=>{const q=f[m*2-1];return `<span class="k">in ${m} min</span><span class="v">${Math.round(q[2])}<small>${Math.round(q[0])}–${Math.round(q[4])} mmHg</small></span>`;}).join('')}</div></div>`;
+      o+=`<div><div class="lbl">chance MAP &lt; 65</div><div class="num">${[300,600].map(h=>`<span class="k">within ${h/60} min</span><span class="v" style="color:${MC[k]}">${pc(fanRisk(k,i,h))}</span>`).join('')}</div></div>`;
+    }
+  } else {
+    o+=`<div><div class="lbl">chance MAP &lt; 65 · 90% range</div>${[300,600].map(h=>{const b=C.bayes[h][0];return `<div style="margin-bottom:10px"><div class="num"><span class="k">within ${h/60} min</span><span class="v" style="color:${MC.bayes}">${pc(b.plain[i])}<small>${pc(b.lo[i])}–${pc(b.hi[i])}</small></span></div><div class="ibar"><i style="left:${b.lo[i]*100}%;width:${Math.max(.6,(b.hi[i]-b.lo[i])*100)}%;background:${MC.bayes}"></i><b style="left:${b.plain[i]*100}%"></b></div></div>`;}).join('')}</div>`;
+    let last=null;C.cuff.t.forEach(t=>{if(t<=C.t[i])last=t;});
+    if(last!=null) o+=`<div class="note">Last cuff reading ${Math.round((C.t[i]-last)/60)} min ago.</div>`;
+  }
+  if(reveal){
+    const yv=(k==='bayes'?C.y_cuff:C.y_art)[i];
+    o+=`<div class="note">What happened (${k==='bayes'?'cuff':'arterial'} label): ${[0,1].map(h=>`${h?10:5} min <b style="color:${yv[h]===1?'var(--bad)':'var(--text)'}">${yv[h]===1?'fell below 65':yv[h]===0?'stayed ≥ 65':'no label'}</b>`).join(' · ')}</div>`;
+  }
+  $('read').innerHTML=o;
+}
+/* ---------- performance ---------- */
+function frame(el,ymin,ymax,yt,fmt){
+  const W=el.clientWidth,Hh=el.clientHeight,L=44,R=12,T=14,B=26;
+  const y=v=>T+(1-(v-ymin)/(ymax-ymin))*(Hh-T-B);
+  let o=`<svg viewBox="0 0 ${W} ${Hh}">`;
+  yt.forEach(v=>{o+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-6}" y="${y(v)+4}" text-anchor="end">${fmt(v)}</text>`;});
+  return {o,y,W,Hh,L,R,T,B};
+}
+function lines(){
+  const el=$('p-mae'),m=P.forecast.models,a=frame(el,0,16,[0,4,8,12,16],v=>v);let o=a.o;
+  const lr=150,x=v=>a.L+(v-.5)/9.5*(a.W-a.L-a.R-lr);
+  [1,5,10].forEach(v=>{o+=`<text x="${x(v)}" y="${a.Hh-6}" text-anchor="middle">${v} min</text>`;});
+  const hx=x(H/60);o+=`<line x1="${hx}" x2="${hx}" y1="${a.T}" y2="${a.Hh-a.B}" stroke="#fff" stroke-opacity=".3" stroke-dasharray="3 3"/>`;
+  const ends=FAN.map(k=>[k,m[k].mae[19]]).sort((p,q)=>q[1]-p[1]);let ly=-99;
+  ends.forEach(([k])=>{const v=m[k].mae;o+=`<path d="${v.map((u,j)=>(j?'L':'M')+x((j+1)/2).toFixed(1)+' '+a.y(Math.min(u,16)).toFixed(1)).join('')}" fill="none" stroke="${MC[k]}" stroke-width="${k==='fc'?3:2}"/>`;
+    o+=`<circle cx="${hx}" cy="${a.y(Math.min(v[H/30-1],16))}" r="4" fill="${MC[k]}"/>`;
+    let yy=Math.max(a.y(Math.min(v[19],16))+4,ly+16);ly=yy;o+=`<text x="${x(10)+8}" y="${yy}" style="fill:${MC[k]}">${NAME[k]} ${v[H/30-1].toFixed(1)}</text>`;});
+  el.innerHTML=o+'</svg>';
+}
+function bars(id,groups,ymax,yt,fmt,ref){
+  const el=$(id),a=frame(el,0,ymax,yt,fmt);let o=a.o;
+  if(ref) o+=`<line x1="${a.L}" x2="${a.W-a.R}" y1="${a.y(ref.v)}" y2="${a.y(ref.v)}" stroke="#fff" stroke-opacity=".5" stroke-dasharray="4 4"/><text x="${a.W-a.R}" y="${a.y(ref.v)-5}" text-anchor="end" style="fill:var(--text)">${ref.label}</text>`;
+  const gw=(a.W-a.L-a.R)/groups.length;
+  groups.forEach((g,gi)=>{const n=g.bars.length,bw=Math.min(56,(gw-24)/n),gx=a.L+gi*gw+(gw-bw*n)/2;
+    g.bars.forEach((b,j)=>{const xx=gx+j*bw+3,w=bw-6;
+      o+=`<rect x="${xx}" y="${a.y(b.v)}" width="${w}" height="${a.y(0)-a.y(b.v)}" rx="3" fill="${b.col}"/>`;
+      if(b.lo!=null) o+=`<line x1="${xx+w/2}" x2="${xx+w/2}" y1="${a.y(b.lo)}" y2="${a.y(b.hi)}" stroke="#fff" stroke-width="2"/>`;
+      o+=`<text x="${xx+w/2}" y="${a.y(b.hi??b.v)-6}" text-anchor="middle" style="fill:var(--text)">${b.t}</text>`;
+      if(b.name) o+=`<text x="${xx+w/2}" y="${a.Hh-6}" text-anchor="middle">${b.name}</text>`;});
+    if(g.label) o+=`<text x="${a.L+gi*gw+gw/2}" y="${a.Hh-6}" text-anchor="middle" style="fill:var(--text)">${g.label}</text>`;});
+  el.innerHTML=o+'</svg>';
+}
+function renderPerf(){
+  const F=P.forecast,rk=P.risk[H],bz=P.bayes[H],d=P.risk.diff_fc_minus_art_gru[H],hm=H/60;
+  $('sub').innerHTML=`validation only · arterial-line patients: <b>${F.patients}</b> cases · <b>${F.n_points.toLocaleString('en')}</b> moments`;
+  lines();
+  const pct=v=>Math.round(v*100)+'%';
+  $('s-cover').innerHTML=`${hm} min ahead · should be 80% everywhere · `+FAN.map(k=>`<span style="color:${MC[k]}">${NAME[k]}</span>`).join(' · ');
+  bars('p-cover',[['stable moments','stable_'],['before a drop','drop_']].map(([l,p])=>({label:l,bars:FAN.map(k=>({v:F.models[k].drop[p+H].cover,col:MC[k],t:pct(F.models[k].drop[p+H].cover)}))})),1,[0,.2,.4,.6,.8,1],pct,{v:.8,label:'target'});
+  $('s-auprc').textContent=`AUPRC with 95% CI, MAP < 65 within ${hm} min · Forecast GRU beats the risk-only GRU by +${f3(d.diff)} [${f3(d.ci95[0])} to ${f3(d.ci95[1])}]`;
+  bars('p-auprc',['persistence','art_gru','fc'].map(k=>({label:NAME[k],bars:[{v:rk[k].auprc,lo:rk[k].ci[0],hi:rk[k].ci[1],col:MC[k],t:f2(rk[k].auprc)}]})),.6,[0,.2,.4,.6],f2,{v:rk.prevalence,label:'chance'});
+  const s0=bz.seeds[0],q=bz.quintiles,mx=Math.ceil(Math.max(...q.map(e=>e.brier))*25)/20;
+  $('s-bayes').textContent=`error (Brier) by how unsure it is, lowest to highest fifth · AUPRC ${f3(s0.auprc_plain)} → ${f3(s0.auprc_laplace)} · median range ${Math.round(bz.width_median*100)} pts`;
+  bars('p-bayes',[{bars:q.map((e,j)=>({v:e.brier,col:MC.bayes,t:e.brier.toFixed(3),name:['most sure','','','','least sure'][j]}))}],mx,[0,mx/2,mx],v=>v.toFixed(2));
+}
+}
+</script>
+</body></html>
