@@ -10,7 +10,7 @@ outputs are real validation predictions:
 - cuff-only GRU with its last-layer Laplace posterior (per seed), and the
   three seeds side by side
 
-    uv run python sprints/11-12_forecast/explainer/export.py --out <dir>
+    uv run python sprints/11-12_forecast/explainer/export.py --case 5252 --t 5400 --out <dir>
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from ioh_testbed.models import laplace as LP
 from ioh_testbed.models.labels import clean_readings
 from ioh_testbed.models.seq import EXPERIMENTS, HK, SeqData, build_model, rows, static_columns
 
-CASE = 3532
 FC = Path("results/models/forecast")
 ARTGRU = Path("results/models/seq_b_art_ab")
 LAP = Path("results/models/laplace")
@@ -58,7 +57,10 @@ def boot_auprc(y, p, case_of, n=200, seed=0):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--case", type=int, default=5252)
+    ap.add_argument("--t", type=int, default=5400, help="moment the page opens at, s")
     args = ap.parse_args()
+    CASE = args.case
     args.out.mkdir(parents=True, exist_ok=True)
 
     # ---------------- arterial cohort: fans and risks
@@ -86,7 +88,7 @@ def main() -> int:
     s_art = pd.read_parquet("data/models_b/samples_art.parquet")
     t_int = float(s_art.loc[s_art.caseid == CASE, "t_intubation"].iloc[0])
 
-    case = {"caseid": CASE, "t": lst(steps, 0), "t_intubation": round(t_int), "static": {k: round(v, 1) for k, v in st.items()},
+    case = {"caseid": CASE, "t_default": args.t, "t": lst(steps, 0), "t_intubation": round(t_int), "static": {k: round(v, 1) for k, v in st.items()},
             "art": lst(d.now[cr]), "cuff": {"t": lst(rd.t, 0), "map": lst(rd.map, 0), "sbp": lst(rd.sbp, 0), "dbp": lst(rd.dbp, 0)},
             "y_art": d.Y[cr][:, [HK.index(h) for h in H_USE]].astype(int).tolist(), "valid_art": d.V[cr].astype(int).tolist(),
             "fans": {k: lst(v[:, :, 1:6]) for k, v in fans_case.items()},
