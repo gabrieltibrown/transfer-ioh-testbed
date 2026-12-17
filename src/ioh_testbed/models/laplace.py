@@ -100,10 +100,10 @@ def fit_seed(d: SeqData, seed: int, tr_ids, va_ids) -> dict:
                 ll = logloss(yv, pl)
                 grid.append({"tau": tau, "lambda": lam, "val_logloss": ll, "median_s": float(np.median(s))})
                 if best is None or ll < best[0]:
-                    best = (ll, tau, lam, s, pl)
+                    best = (ll, tau, lam, s, pl, Sigma)
         # also the textbook setting (tau = 1) with its best lambda, for the write-up
         out[h] = {"mu": mu, "s": best[3], "p_laplace": best[4], "y": yv, "rows": rva[mva], "tau": best[1],
-                  "lambda": best[2], "grid": grid, "n_train_points": int(mtr.sum())}
+                  "lambda": best[2], "w": w, "Sigma": best[5], "grid": grid, "n_train_points": int(mtr.sum())}
     return out
 
 
@@ -177,6 +177,8 @@ def main(argv=None) -> int:
     (args.out / "laplace.json").write_text(json.dumps(res, indent=1, default=float) + "\n")
     np.savez(args.out / "val_outputs.npz", **{f"{k}_{h}_s{sd}": per_seed[sd][h][k] for sd in per_seed for h in H_USE
                                               for k in ("mu", "s", "p_laplace", "y", "rows")})
+    np.savez(args.out / "posterior.npz", **{f"{k}_{h}_s{sd}": per_seed[sd][h][k] for sd in per_seed for h in H_USE
+                                            for k in ("w", "Sigma")})
     for h in H_USE:
         for sd, e in res["horizons"][h]["seeds"].items():
             print(f"{h // 60} min s{sd}: tau {e['tau']} lambda {e['lambda']}  AUPRC {e['auprc_plain']:.3f} -> "
