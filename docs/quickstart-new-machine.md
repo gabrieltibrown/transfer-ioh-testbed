@@ -19,6 +19,10 @@ QUICKSTART.md           this file;  NOT_IN_REPO.md  what git does not hold
 1. Copy `ioh-handover/transfer-ioh-testbed` to e.g. `~/Documents/transfer-ioh-testbed`.
    (Alternative: `git clone` from GitHub, then copy `data/`, `results/` and
    `CLAUDE.md` from the USB into the clone. Those three are not in git.)
+   The USB is exFAT, which drops file permissions, so after copying from it
+   `git status` shows every file as modified (mode 100644 -> 100755, no content
+   change). Fix with `git config core.fileMode false`, or `git checkout -- .`
+   to restore the modes.
 2. Git remote: the old machine used an SSH host alias. Either add the alias in
    `~/.ssh/config` (`Host github.com-personal`, `HostName github.com`, your key)
    or run
