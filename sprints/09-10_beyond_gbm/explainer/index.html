@@ -1,0 +1,309 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Inside Four Hypotension Models</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a monitor, not an article
+   IDEA the testbed demo's bedside monitor; each model lights up only what it reads
+   PICTURE trend lanes over the whole case, last-minute waveforms, one model readout
+   COLOUR demo palette: #0b0f14 ground, panels #121922, ECG green, pleth cyan, arterial red, amber alarms
+   TYPE IBM Plex Mono for labels and numbers + IBM Plex Sans
+   LAYOUT laptop: one screen, trends left, waveforms and readout right, model bar at the bottom; phone: stacked and scrolling */
+:root{color-scheme:dark;--bg:#0b0f14;--panel:#121922;--panel2:#0f151d;--line:#1f2a37;--text:#e6edf3;--muted:#8b98a8;--ok:#3ddc84;--warn:#f9c74f;--bad:#ff5a5f;--accent:#4cc9f0;--bis:#b79cff;--vent:#9aa6b4;--mono:"IBM Plex Mono",ui-monospace,Menlo,monospace;--sans:"IBM Plex Sans",system-ui,sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:13px/1.4 var(--sans);overflow-x:clip}
+.app{display:flex;flex-direction:column;height:100%}
+.top{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap;padding:10px max(18px,env(safe-area-inset-right,0px)) 10px max(18px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line);background:var(--panel2)}
+.brand{font-weight:600;font-size:15px}
+.sub{font-family:var(--mono);font-size:12px;color:var(--muted)}
+.sub b{color:var(--text);font-weight:500}
+.legend{margin-left:auto;display:flex;gap:14px;font-family:var(--mono);font-size:11px;color:var(--muted)}
+.sw{display:inline-block;width:14px;height:10px;vertical-align:-1px;margin-right:5px}
+.main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:10px;padding:10px max(10px,env(safe-area-inset-right,0px)) 10px max(10px,env(safe-area-inset-left,0px));min-height:0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:0;position:relative}
+.fig{position:absolute;inset:8px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.side{display:grid;grid-template-rows:minmax(0,1fr) auto;gap:10px;min-height:0}
+svg text{font-family:var(--mono);font-size:11px;fill:var(--muted)}
+.dim{opacity:.18;transition:opacity .3s}
+.on{opacity:1;transition:opacity .3s}
+.read{padding:10px 12px;display:grid;gap:8px}
+.rrow{display:flex;gap:12px;align-items:center}
+.gauge{position:relative;width:64px;height:64px;border-radius:50%;background:conic-gradient(var(--g) calc(var(--r)*360deg),#1b2531 0);display:grid;place-items:center;flex:none}
+.gauge::after{content:"";position:absolute;inset:6px;border-radius:50%;background:var(--panel)}
+.gauge span{position:relative;z-index:1;font-family:var(--mono);font-size:16px;font-weight:500}
+.kv{font-family:var(--mono);font-size:12px;display:grid;gap:2px}
+.kv .m{color:var(--muted)}
+.pill{font-family:var(--mono);font-size:10px;padding:2px 7px;border-radius:10px;text-transform:uppercase;letter-spacing:.5px;background:#1b2531;color:var(--muted)}
+.pill.al{background:rgba(249,199,79,.15);color:var(--warn)}
+.bars{display:grid;gap:3px;font-family:var(--mono);font-size:11px}
+.b{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:8px;align-items:center}
+.b i{display:block;height:8px;border-radius:2px}
+.chain{font-family:var(--mono);font-size:11px;color:var(--muted);line-height:1.7}
+.chain b{color:var(--text);font-weight:500}
+.bar{display:flex;gap:8px;padding:8px max(10px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(10px,env(safe-area-inset-left,0px));border-top:1px solid var(--line);background:var(--panel2);flex-wrap:wrap}
+.mb{flex:1 1 140px;min-height:48px;display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--text);font:500 13px var(--sans);text-align:left}
+.mb:hover{border-color:#3a4a5c}
+.mb[aria-pressed=true]{border-color:var(--text)}
+.mb:focus-visible,.tg:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.mb .rk{font-family:var(--mono);font-size:15px}
+.mb .rk.al{color:var(--warn)}
+.tg{flex:0 1 190px;min-height:48px;display:flex;gap:10px;align-items:center;background:transparent;border:1px dashed rgba(255,90,95,.55);border-radius:6px;padding:6px 12px;cursor:pointer;color:var(--text);font:500 13px var(--sans)}
+.tg .k{width:32px;height:18px;border-radius:9px;background:#1b2531;position:relative;flex:none;transition:background .2s}
+.tg .k::after{content:"";position:absolute;top:3px;left:3px;width:12px;height:12px;border-radius:50%;background:#c9d3de;transition:left .2s}
+.tg[aria-checked=true] .k{background:var(--bad)}
+.tg[aria-checked=true] .k::after{left:17px}
+select{background:#0b1118;border:1px solid var(--line);border-radius:6px;padding:4px 8px;font:12px var(--mono);color:var(--text)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{background:transparent;border:0;color:var(--muted);font:12px var(--mono);padding:4px 10px;cursor:pointer}
+.seg button[aria-pressed=true]{background:#1b2531;color:var(--text)}
+.pmain{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,1fr);gap:10px;padding:10px max(10px,env(safe-area-inset-right,0px)) 10px max(10px,env(safe-area-inset-left,0px));min-height:0}
+.pp{display:flex;flex-direction:column;padding:8px 10px}
+.ptl{font-weight:600;font-size:12px;display:flex;justify-content:space-between;gap:8px;margin-bottom:4px}
+.ptl span{font:400 11px var(--mono);color:var(--muted)}
+.pfig{position:relative;flex:1;min-height:160px}
+.pfig>svg{position:absolute;inset:0;width:100%;height:100%}
+.tbl{width:100%;border-collapse:collapse;font:12px var(--mono)}
+.tbl td,.tbl th{vertical-align:top;padding:4px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+.tbl th{color:var(--muted);font-weight:400}
+.tbl td:first-child,.tbl th:first-child{text-align:left}
+.tbl .pm{white-space:normal;line-height:1.35;margin-top:2px;text-align:left;color:var(--muted);font-family:var(--sans)}
+.sc{overflow:auto;flex:1}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+@media(max-width:1000px){.pmain{grid-template-columns:minmax(0,1fr);grid-template-rows:none}.pfig{height:260px;flex:none}}
+@media(max-width:1000px){html,body{height:auto}.app{height:auto}.main{grid-template-columns:minmax(0,1fr)}.trend{height:560px}.waves{height:300px}.legend{margin-left:0}}
+@media(max-width:600px){.trend{height:520px}.mb{flex:1 1 40%}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="app">
+  <div class="top">
+    <span class="brand">IOH model explainer</span>
+    <select id="view" aria-label="View"><option value="moment">One moment</option><option value="performance">Performance</option></select>
+    <span class="seg" id="hseg" hidden><button data-h="300" aria-pressed="true">5 min</button><button data-h="600" aria-pressed="false">10 min</button></span>
+    <span class="sub" id="sub"></span>
+    <span class="legend"><span><i class="sw" style="background:#fff;width:2px"></i>now</span><span><i class="sw" style="background:repeating-linear-gradient(45deg,#2a3542 0 2px,transparent 2px 5px)"></i>unseen by models</span><span><i class="sw" style="border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.08)"></i>read by model</span></span>
+  </div>
+  <div class="pmain" id="perf" hidden>
+    <div class="panel pp"><div class="ptl">ROC<span id="t-roc"></span></div><div class="pfig" id="roc"></div></div>
+    <div class="panel pp"><div class="ptl">Precision–recall<span id="t-pr"></span></div><div class="pfig" id="pr"></div></div>
+    <div class="panel pp"><div class="ptl">Alarms when 80% of events are caught<span>per hour of anaesthesia</span></div><div class="sc" id="alarm"></div></div>
+    <div class="panel pp"><div class="ptl">Calibration<span>predicted vs observed, 10 bins</span></div><div class="pfig" id="cal"></div></div>
+    <div class="panel pp"><div class="ptl">Where it works<span>AUROC by situation · dashed = chance</span></div><div class="pfig" id="strata"></div></div>
+    <div class="panel pp"><div class="ptl">Cost<span>per prediction</span></div><div class="sc" id="cost"></div></div>
+  </div>
+  <div class="main" id="mon">
+    <div class="panel trend"><div class="fig" id="trend"></div></div>
+    <div class="side">
+      <div class="panel waves"><div class="fig" id="waves"></div></div>
+      <div class="panel read" id="read"></div>
+    </div>
+  </div>
+  <div class="bar" id="bar"></div>
+</div>
+
+<script>
+{
+const C={cuff:'#e6edf3',ART_MBP:'var(--bad)',HR:'var(--ok)',SPO2:'var(--accent)',PLETH_HR:'var(--accent)',ETCO2:'var(--warn)',RR:'var(--warn)',BIS:'var(--bis)',TV:'var(--vent)',MV:'var(--vent)',PEEP:'var(--vent)',PIP:'var(--vent)',ECG_II:'var(--ok)',PLETH:'var(--accent)',ART:'var(--bad)',static:'#d8c9a3',time:'#d8c9a3'};
+const LBL={cuff:'NIBP',ART_MBP:'ART MAP',HR:'HR',SPO2:'SpO2',PLETH_HR:'PR',ETCO2:'EtCO2',RR:'RR',BIS:'BIS',TV:'TV',MV:'MV',PEEP:'PEEP',PIP:'PIP',ECG_II:'ECG II',PLETH:'PLETH',ART:'ART',static:'patient',time:'time'};
+const UNIT={cuff:'mmHg',ART_MBP:'mmHg',HR:'/min',SPO2:'%',ETCO2:'mmHg',RR:'/min',BIS:'',TV:'mL',MV:'L/min',PEEP:'cmH2O',PIP:'cmH2O'};
+const LANES=[['cuff',3],['ART_MBP',2],['HR',1],['SPO2',1],['ETCO2',1],['RR',1],['BIS',1],['TV',1],['MV',1],['PEEP',1],['PIP',1],['risk',2]];
+const MODELS={rule:'Threshold',gbm:'Gradient boosting',cnn:'CNN',gru:'GRU'};
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mmss=s=>Math.floor(s/60)+':'+String(Math.round(s%60)).padStart(2,'0');
+const pct=p=>(p*100).toFixed(p<0.1?1:0)+'%';
+let D,P,sel='gru',art=false,H=300,view=location.hash==='#performance'?'performance':'moment';
+const key=()=>art?sel+'_art':sel;
+Promise.all([fetch('data.json').then(r=>r.json()),fetch('perf.json').then(r=>r.json())]).then(([d,p])=>{D=d;P=p;init();}).catch(e=>{document.getElementById('trend').textContent='data.json failed: '+e;});
+
+function init(){
+  const s=D.static;
+  const vs=document.getElementById('view');vs.value=view;vs.onchange=()=>{view=vs.value;try{history.replaceState(null,'',view==='performance'?'#performance':'#');}catch(e){}render();};
+  window.addEventListener('hashchange',()=>{view=location.hash==='#performance'?'performance':'moment';vs.value=view;render();});
+  document.querySelectorAll('#hseg button').forEach(b=>b.onclick=()=>{H=+b.dataset.h;render();});
+  SUBM=`case <b>${esc(D.caseid)}</b> · ${esc(s.age)} ${esc(s.sex)} · BMI ${esc(s.bmi)} · ASA ${esc(s.asa)} · ${esc(String(s.optype).toLowerCase())} · now <b>${mmss(D.t)}</b> · task: cuff MAP &lt; 65 within 5 min`;
+  const bar=document.getElementById('bar');
+  bar.innerHTML=Object.entries(MODELS).map(([k,n])=>`<button class="mb" data-k="${k}" aria-pressed="false"><span>${n}</span><span class="rk" id="rk-${k}"></span></button>`).join('')+`<button class="tg" id="tg" role="switch" aria-checked="false"><span class="k"></span><span>Arterial line</span></button>`;
+  bar.querySelectorAll('.mb').forEach(b=>b.onclick=()=>{sel=b.dataset.k;render();});
+  document.getElementById('tg').onclick=()=>{art=!art;render();};
+  const ro=new ResizeObserver(()=>render());['trend','waves','roc','pr','cal','strata'].forEach(i=>ro.observe(document.getElementById(i)));
+  render();
+}
+let SUBM='';
+function render(){
+  if(!D) return;
+  const perf=view==='performance';
+  document.getElementById('perf').hidden=!perf;document.getElementById('mon').hidden=perf;document.getElementById('hseg').hidden=!perf;
+  document.querySelectorAll('#hseg button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.h===H));
+  document.getElementById('tg').setAttribute('aria-checked',art);
+  if(perf){ renderPerf(); return; }
+  document.getElementById('sub').innerHTML=SUBM;
+  document.querySelectorAll('.mb').forEach(b=>{const k=b.dataset.k,m=D.models[art?k+'_art':k];b.setAttribute('aria-pressed',k===sel);const r=document.getElementById('rk-'+k);r.textContent=pct(m.risk);r.className='rk'+(m.alarm?' al':'');r.style.color='';});
+  trend();waves();readout();
+}
+function use(lane){
+  if(lane==='risk') return 'all';
+  if(lane==='ART_MBP') return !art?null:sel==='rule'?'last':sel==='gbm'?'w30':sel==='gru'?'all':null;
+  if(sel==='rule') return lane==='cuff'&&!art?'last':null;
+  if(sel==='cnn') return lane==='cuff'?'last':null;
+  if(sel==='gbm') return lane==='cuff'?'w30':'w10';
+  return 'all';
+}
+function trend(){
+  const el=document.getElementById('trend'),W=el.clientWidth,H=el.clientHeight,k=key(),m=D.models[k];
+  const lanes=LANES.filter(([l])=>l==='cuff'||l==='risk'||D.numerics[l]),tw=lanes.reduce((a,[,w])=>a+w,0);
+  const T=14,B=18,L=2,R=2,lh=(H-T-B)/tw,t0=D.window[0],t1=D.window[1],x=t=>L+(t-t0)/(t1-t0)*(W-L-R),xn=x(D.t);
+  let o=`<svg viewBox="0 0 ${W} ${H}"><defs><pattern id="h" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#2a3542" stroke-width="2"/></pattern></defs>`;
+  o+=`<rect x="${xn}" y="${T}" width="${W-R-xn}" height="${H-T-B}" fill="url(#h)" opacity=".7"/>`;
+  if(k.startsWith('gru')){const inf=m.influence,cw=x(30)-x(0);inf.t.forEach((t,i)=>{o+=`<rect x="${x(t-30)}" y="2" width="${cw+.5}" height="8" fill="var(--warn)" fill-opacity="${Math.min(1,.06+inf.v[i])}"/>`;});}
+  let y0=T;
+  lanes.forEach(([ln,w])=>{
+    const h=w*lh,u=use(ln);
+    o+=`<g class="${u?'on':'dim'}">`;
+    if(u==='w10'||u==='w30'||u==='all'){const a=u==='all'?t0:Math.max(t0,D.t-(u==='w30'?1800:600));if(ln!=='risk')o+=`<rect x="${x(a)}" y="${y0+1}" width="${xn-x(a)}" height="${h-2}" fill="#fff" fill-opacity=".06" stroke="#fff" stroke-opacity=".35"/>`;}
+    if(ln==='ART_MBP') o+=`<rect x="${L}" y="${y0+1}" width="${W-L-R}" height="${h-2}" fill="none" stroke="var(--bad)" stroke-opacity=".5" stroke-dasharray="4 4"/>`;
+    o+=`<line x1="${L}" x2="${W-R}" y1="${y0+h}" y2="${y0+h}" stroke="var(--line)"/>`;
+    let vals,lo,hi;
+    if(ln==='risk'){lo=0;hi=Math.max(.3,...m.trace.risk.filter(v=>v!==null))*1.1;}
+    else if(ln==='cuff'||ln==='ART_MBP'){lo=40;hi=150;}
+    else{vals=D.numerics[ln].v;lo=Math.min(...vals);hi=Math.max(...vals);if(hi-lo<1){hi+=1;lo-=1;}const p=(hi-lo)*.12;lo-=p;hi+=p;}
+    const y=v=>y0+h-3-(v-lo)/(hi-lo)*(h-6);
+    if(ln==='cuff'){
+      o+=`<line x1="${L}" x2="${W-R}" y1="${y(65)}" y2="${y(65)}" stroke="#fff" stroke-opacity=".2" stroke-dasharray="2 3"/><text x="${W-R-2}" y="${y(65)-3}" text-anchor="end">65</text>`;
+      if(k==='rule'){const th=m.threshold_map;o+=`<line x1="${L}" x2="${xn}" y1="${y(th)}" y2="${y(th)}" stroke="var(--warn)" stroke-dasharray="5 3"/><text x="${xn-4}" y="${y(th)+12}" text-anchor="end" style="fill:var(--warn)">alarm ≤ ${th}</text>`;}
+      D.cuff.t.forEach((t,j)=>{const last=t<=D.t&&(j===D.cuff.t.length-1||D.cuff.t[j+1]>D.t),mp=D.cuff.map[j];
+        o+=`<line x1="${x(t)}" x2="${x(t)}" y1="${y(D.cuff.sbp[j])}" y2="${y(D.cuff.dbp[j])}" stroke="#e6edf3" stroke-opacity=".35" stroke-width="3"/><circle cx="${x(t)}" cy="${y(mp)}" r="3.5" fill="${mp<65?'var(--warn)':'#e6edf3'}"/>`;
+        if(last&&u==='last') o+=`<circle cx="${x(t)}" cy="${y(mp)}" r="9" fill="none" stroke="var(--warn)" stroke-width="2"/>`;
+        if(W>=560) o+=`<text x="${x(t)+5}" y="${y(mp)-6}" style="fill:${mp<65?'var(--warn)':'#e6edf3'}">${mp}</text>`;});
+    } else if(ln==='risk'){
+      const tr=m.trace;let d='';tr.t.forEach((t,i)=>{if(tr.risk[i]===null)return;d+=(d===''||(i&&t-tr.t[i-1]>60)?'M':'L')+x(t).toFixed(1)+' '+y(tr.risk[i]).toFixed(1);});
+      if(!k.startsWith('rule')) o+=`<line x1="${L}" x2="${xn}" y1="${y(m.threshold)}" y2="${y(m.threshold)}" stroke="var(--warn)" stroke-dasharray="5 3"/>`;
+      o+=`<path d="${d}" fill="none" stroke="var(--warn)" stroke-width="1.6"/><circle cx="${xn}" cy="${y(m.risk)}" r="4" fill="var(--warn)"/>`;
+    } else {
+      const s=D.numerics[ln];let d='',pv=null;s.t.forEach((t,j)=>{d+=(d===''||(pv!==null&&t-pv>60)?'M':'L')+x(t).toFixed(1)+' '+y(s.v[j]).toFixed(1);pv=t;});
+      o+=`<path d="${d}" fill="none" stroke="${C[ln]}" stroke-width="1.25"/>`;
+      if(ln==='ART_MBP'&&k==='rule_art'){const th=m.threshold_map;o+=`<line x1="${L}" x2="${xn}" y1="${y(th)}" y2="${y(th)}" stroke="var(--warn)" stroke-dasharray="5 3"/><text x="${xn-4}" y="${y(th)-4}" text-anchor="end" style="fill:var(--warn)">alarm ≤ ${th}</text><circle cx="${xn}" cy="${y(m.last_map)}" r="8" fill="none" stroke="var(--warn)" stroke-width="2"/>`;}
+    }
+    const now=ln==='risk'?pct(m.risk):ln==='cuff'?D.models.rule.last_map:(()=>{const s=D.numerics[ln];let v=null;s.t.forEach((t,j)=>{if(t<=D.t)v=s.v[j];});return v;})();
+    o+=`<text x="${L+6}" y="${y0+13}" style="fill:${ln==='risk'?'var(--warn)':C[ln]}">${ln==='risk'?'RISK '+esc(MODELS[sel]):LBL[ln]} <tspan style="fill:var(--text)">${now??'--'}</tspan>${UNIT[ln]?' '+UNIT[ln]:''}</text>`;
+    o+=`</g>`;y0+=h;
+  });
+  o+=`<line x1="${xn}" x2="${xn}" y1="${T}" y2="${H-B}" stroke="#fff" stroke-width="1.5"/>`;
+  const xi=x(D.t_intubation);o+=`<line x1="${xi}" x2="${xi}" y1="${T}" y2="${H-B}" stroke="#fff" stroke-opacity=".25" stroke-dasharray="2 3"/>`;
+  for(let t=0;t<=t1;t+=300){if(t<t0)continue;if(W<560&&t%600)continue;o+=`<text x="${x(t)}" y="${H-4}" text-anchor="middle">${t/60}m</text>`;}
+  el.innerHTML=o+'</svg>';
+}
+function waves(){
+  const el=document.getElementById('waves'),W=el.clientWidth,H=el.clientHeight,k=key(),B=16,lh=(H-B)/3;
+  const sal=k==='cnn'?D.models.cnn.saliency:k==='cnn_art'?D.models.cnn_art.saliency:null;
+  const rows=[['ECG_II',k==='cnn'],['PLETH',k==='cnn'],['ART',k==='cnn_art']];
+  let o=`<svg viewBox="0 0 ${W} ${H}">`;
+  for(let s=0;s<=60;s+=5){const xx=s/60*W;o+=`<line x1="${xx}" x2="${xx}" y1="0" y2="${H-B}" stroke="#fff" stroke-opacity=".04"/>`;}
+  rows.forEach(([ln,on],i)=>{
+    const v=D.waves[ln].v,n=v.length,y0=i*lh,f=v.filter(a=>a!==null),lo=Math.min(...f),hi=Math.max(...f),st=Math.max(1,Math.floor(n/(W*1.5)));
+    let d='';for(let j=0;j<n;j+=st){if(v[j]===null)continue;d+=(d===''?'M':'L')+(j/n*W).toFixed(1)+' '+(y0+lh-6-(v[j]-lo)/(hi-lo||1)*(lh-24)).toFixed(1);}
+    o+=`<g class="${on?'on':'dim'}">`;
+    if(on) o+=`<rect x="1" y="${y0+1}" width="${W-2}" height="${lh-2}" fill="#fff" fill-opacity=".05" stroke="#fff" stroke-opacity=".35"/>`;
+    if(on&&sal&&sal[ln]){const a=sal[ln],mx=Math.max(...a),bw=W/a.length;a.forEach((q,j)=>{o+=`<rect x="${j*bw}" y="${y0+lh-5}" width="${bw+.3}" height="4" fill="var(--warn)" fill-opacity="${(.05+.95*q/mx).toFixed(2)}"/>`;});}
+    if(ln==='ART') o+=`<rect x="1" y="${y0+1}" width="${W-2}" height="${lh-2}" fill="none" stroke="var(--bad)" stroke-opacity=".5" stroke-dasharray="4 4"/>`;
+    o+=`<path d="${d}" fill="none" stroke="${C[ln]}" stroke-width="1.2"/><text x="6" y="${y0+14}" style="fill:${C[ln]}">${LBL[ln]}</text></g>`;
+  });
+  o+=`<text x="2" y="${H-3}">-60s</text><text x="${W-2}" y="${H-3}" text-anchor="end">now</text>`;
+  el.innerHTML=o+'</svg>';
+}
+const FG=n=>n.startsWith('art_')?'ART_MBP':n.startsWith('nibp')?'cuff':n.includes('pleth_hr')?'PLETH_HR':n.startsWith('hr')||n==='has_hr'?'HR':n.includes('spo2')?'SPO2':n.includes('etco2')?'ETCO2':n.startsWith('rr')||n==='has_rr'?'RR':n.includes('bis')?'BIS':/^(has_)?(tv|mv|peep|pip)/.test(n)?n.replace('has_','').split('_')[0].toUpperCase():n==='min_since_intubation'?'time':'static';
+function bars(ent,signed){
+  const mx=Math.max(...ent.map(e=>Math.abs(e[1])));
+  return `<div class="bars">`+ent.map(([s,v])=>`<div class="b"><span style="color:${C[s]||'var(--bad)'}">${esc(LBL[s]||s)}</span>${signed?`<span style="position:relative;height:8px"><i style="position:absolute;top:0;${v>=0?`left:50%;width:${Math.abs(v)/mx*50}%;background:var(--warn)`:`right:50%;width:${Math.abs(v)/mx*50}%;background:var(--accent)`}"></i><i style="position:absolute;left:50%;top:-2px;height:12px;width:1px;background:var(--line)"></i></span>`:`<i style="width:${v/mx*100}%;background:var(--warn)"></i>`}</div>`).join('')+`</div>`;
+}
+function readout(){
+  const k=key(),m=D.models[k],c=D.consumed[k],tot=Object.values(c).reduce((a,b)=>a+b,0);
+  const thr=k.startsWith('rule')?`alarm if ${k==='rule'?'cuff':'ART'} MAP ≤ ${m.threshold_map}`:`alarm ≥ ${pct(m.threshold)}`;
+  let o=`<div class="rrow"><div class="gauge" style="--r:${m.risk};--g:${m.alarm?'var(--warn)':'#4a5a6c'}"><span>${Math.round(m.risk*100)}</span></div><div class="kv"><span>${esc(MODELS[sel])}${art?' + ART':''} <span class="pill ${m.alarm?'al':''}">${m.alarm?'alarm':'quiet'}</span></span><span class="m">${esc(thr)}</span><span class="m">reads <span style="color:var(--text)">${tot.toLocaleString('en')}</span> values</span></div></div>`;
+  if(k.startsWith('rule')) o+=`<div class="chain">${k==='rule'?'last cuff MAP':'ART MAP now'} <b>${m.last_map}</b> ${m.alarm?'≤':'&gt;'} <b>${m.threshold_map}</b> → <b>${m.alarm?'alarm':'no alarm'}</b></div>`;
+  else if(k.startsWith('gbm')){const g={};m.features.forEach(f=>{const s=FG(f.name);g[s]=(g[s]||0)+f.shap;});o+=`<div class="chain">${m.n_features||93} summaries → 200 trees → <b>${pct(m.risk)}</b></div>`+bars(Object.entries(g).sort((a,b)=>Math.abs(b[1])-Math.abs(a[1])).slice(0,7),true);}
+  else if(k.startsWith('cnn')){const inp=k==='cnn'?'2×7,500':'1×3,000';o+=`<div class="chain">${inp} → `+m.layers.map(([a,b])=>`${a}×${b.toLocaleString('en')}`).join(' → ')+` → pool + cuff → <b>${pct(m.risk)}</b></div>`;}
+  else{o+=`<div class="chain">${m.n_steps} steps × ${m.n_inputs} inputs → memory 2×128 → <b>${pct(m.risk)}</b></div>`+bars(Object.entries(m.influence_by_source).sort((a,b)=>b[1]-a[1]).slice(0,7),false);}
+  document.getElementById('read').innerHTML=o;
+}
+/* ---------------- performance view ---------------- */
+const MC={rule:'#9aa6b4',gbm:'#4cc9f0',cnn:'#b79cff',gru:'#3ddc84'};
+const COST={rule:{ms:'0.4',req:'0.4 KB',par:'2',plus:'free, transparent',minus:'blind between cuff readings'},
+  gbm:{ms:'158',req:'30 KB',par:'200 trees',plus:'strong and explainable',minus:'hand-made features; slowest to compute'},
+  cnn:{ms:'15',req:'747 KB',par:'114 k',plus:'reads the raw signal',minus:'weakest; heaviest to stream'},
+  gru:{ms:'',req:'one 30 s step',par:'214 k',plus:'best overall; remembers the whole case',minus:'keeps state per patient; opaque'}};
+const f2=v=>v.toFixed(2), f0=v=>Math.round(v*100)+'%';
+function ds(){ return art?P.b:P.a; }
+function mk(k){ return art?k+'_art':k; }
+function curves(id,kind){
+  const el=document.getElementById(id),W=el.clientWidth,Hh=el.clientHeight,L=34,R=8,T=6,B=34,d=ds();
+  const x=v=>L+v*(W-L-R),y=v=>T+(1-v)*(Hh-T-B);
+  let o=`<svg viewBox="0 0 ${W} ${Hh}">`;
+  [0,.25,.5,.75,1].forEach(v=>{o+=`<line x1="${x(0)}" x2="${x(1)}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-4}" y="${y(v)+4}" text-anchor="end">${v}</text><text x="${x(v)}" y="${Hh-18}" text-anchor="middle">${v}</text>`;});
+  o+= kind==='roc' ? `<line x1="${x(0)}" y1="${y(0)}" x2="${x(1)}" y2="${y(1)}" stroke="#fff" stroke-opacity=".2" stroke-dasharray="3 3"/>` : `<line x1="${x(0)}" x2="${x(1)}" y1="${y(d.prevalence[H])}" y2="${y(d.prevalence[H])}" stroke="#fff" stroke-opacity=".25" stroke-dasharray="3 3"/><text x="${x(0)+6}" y="${y(d.prevalence[H])+13}">chance ${f0(d.prevalence[H])}</text>`;
+  o+=`<text x="${x(.5)}" y="${Hh-2}" text-anchor="middle" style="font-size:10px">${kind==='roc'?'false alarm rate':'events caught (recall)'}</text>`;
+  const keys=Object.keys(MODELS).sort((a,b)=>(a===sel)-(b===sel));
+  const path=c=>c.x.map((v,i)=>(i?'L':'M')+x(v).toFixed(1)+' '+y(c.y[i]).toFixed(1)).join('');
+  keys.forEach(k=>{const m=d.models[mk(k)][H];o+=`<path d="${path(m[kind])}" fill="none" stroke="${MC[k]}" stroke-width="${k===sel?2.4:1.3}" opacity="${k===sel?1:.6}"/>`;});
+  const met=kind==='roc'?'auroc':'auprc';
+  const leg=Object.keys(MODELS).map(k=>{const m=d.models[mk(k)][H],ci=m[met+'_ci'];return [`${MODELS[k]} ${f2(m[met])} [${f2(ci[0])}–${f2(ci[1])}]`,MC[k],k===sel];});
+  leg.forEach(([t,c,on],i)=>{o+=`<text x="${x(1)-4}" y="${kind==='roc'?y(0)-8-(leg.length-1-i)*15:y(1)+14+i*15}" text-anchor="end" style="fill:${c};${on?'font-weight:500':''}">${t}</text>`;});
+  el.innerHTML=o+'</svg>';
+}
+function calib(){
+  const el=document.getElementById('cal'),W=el.clientWidth,Hh=el.clientHeight,L=34,R=8,T=6,B=34,d=ds();
+  let mx=0;Object.keys(MODELS).forEach(k=>d.models[mk(k)][H].calib.forEach(([a,b])=>{mx=Math.max(mx,a,b);}));mx=Math.min(1,Math.ceil(mx*10+.5)/10);
+  const x=v=>L+v/mx*(W-L-R),y=v=>T+(1-v/mx)*(Hh-T-B);
+  let o=`<svg viewBox="0 0 ${W} ${Hh}">`;
+  for(let v=0;v<=mx+1e-9;v+=mx>.5?.2:.1){o+=`<line x1="${x(0)}" x2="${x(mx)}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L-4}" y="${y(v)+4}" text-anchor="end">${f0(v)}</text><text x="${x(v)}" y="${Hh-18}" text-anchor="middle">${f0(v)}</text>`;}
+  o+=`<line x1="${x(0)}" y1="${y(0)}" x2="${x(mx)}" y2="${y(mx)}" stroke="#fff" stroke-opacity=".25" stroke-dasharray="3 3"/><text x="${x(mx)}" y="${y(mx)+14}" text-anchor="end">perfect</text>`;
+  Object.keys(MODELS).sort((a,b)=>(a===sel)-(b===sel)).forEach(k=>{const c=d.models[mk(k)][H].calib,on=k===sel;
+    o+=`<path d="${c.map(([a,b],i)=>(i?'L':'M')+x(a).toFixed(1)+' '+y(b).toFixed(1)).join('')}" fill="none" stroke="${MC[k]}" stroke-width="${on?2:1}" opacity="${on?1:.5}"/>`+c.map(([a,b])=>`<circle cx="${x(a)}" cy="${y(b)}" r="${on?3:2}" fill="${MC[k]}" opacity="${on?1:.5}"/>`).join('');});
+  o+=`<text x="${x(mx/2)}" y="${Hh-2}" text-anchor="middle" style="font-size:10px">predicted risk</text>`;
+  el.innerHTML=o+'</svg>';
+}
+function strata(){
+  const el=document.getElementById('strata'),W=el.clientWidth,Hh=el.clientHeight,L=34,R=6,T=10,B=22,d=ds();
+  const groups=[['auroc','all'],['auroc_gt75','last MAP > 75'],['auroc_post','first 15 min'],['auroc_later','after 15 min']],ks=Object.keys(MODELS);
+  const lo=.5,hi=1,y=v=>T+(1-(v-lo)/(hi-lo))*(Hh-T-B),gw=(W-L-R)/groups.length,bw=Math.min(22,(gw-14)/ks.length);
+  let o=`<svg viewBox="0 0 ${W} ${Hh}">`;
+  for(let v=.5;v<=1.0001;v+=.1)o+=`<line x1="${L}" x2="${W-R}" y1="${y(v)}" y2="${y(v)}" stroke="${v<.51?'#fff':'var(--line)'}" ${v<.51?'stroke-opacity=".35" stroke-dasharray="3 3"':''}/><text x="${L-4}" y="${y(v)+4}" text-anchor="end">${v.toFixed(1)}</text>`;
+  groups.forEach(([f,lab],i)=>{const gx=L+i*gw+(gw-bw*ks.length)/2;
+    ks.forEach((k,j)=>{const v=Math.max(lo,d.models[mk(k)][H][f]),on=k===sel;o+=`<rect x="${gx+j*bw+1}" y="${y(v)}" width="${bw-2}" height="${y(lo)-y(v)}" rx="1.5" fill="${MC[k]}" opacity="${on?1:.5}"/>`;
+      if(on&&bw>=16)o+=`<text x="${gx+j*bw+bw/2}" y="${y(v)-4}" text-anchor="middle" style="fill:var(--text)">${f2(v).slice(1)}</text>`;});
+    o+=`<text x="${L+i*gw+gw/2}" y="${Hh-6}" text-anchor="middle">${lab}</text>`;});
+  el.innerHTML=o+'</svg>';
+}
+function alarmTable(){
+  const d=ds();
+  let o=`<table class="tbl"><thead><tr><th>model</th><th>real alarms</th><th>false / h</th><th>time alarming</th></tr></thead><tbody>`;
+  Object.keys(MODELS).forEach(k=>{const a=d.models[mk(k)][H].at80,on=k===sel;
+    o+=`<tr style="${on?'':'opacity:.65'}"><td><i class="dot" style="background:${MC[k]}"></i>${MODELS[k]}</td><td>${f0(a.ppv)}</td><td>${a.false_per_h.toFixed(1)}</td><td>${f0(a.alarm_frac)}</td></tr>`;});
+  o+=`</tbody></table><div style="margin-top:8px" id="ppvbars"></div><div class="sub" style="font-size:11px;margin-top:2px">coloured = real alarms out of every 20</div>`;
+  document.getElementById('alarm').innerHTML=o;
+  const el=document.getElementById('ppvbars'),W=el.clientWidth||300;let g=`<svg viewBox="0 0 ${W} 64" style="width:100%;height:64px;display:block">`;
+  Object.keys(MODELS).forEach((k,i)=>{const a=d.models[mk(k)][H].at80,n=20,real=Math.round(a.ppv*n);
+    for(let j=0;j<n;j++)g+=`<rect x="${j*(W/n)+1}" y="${i*16+1}" width="${W/n-3}" height="12" rx="2" fill="${j<real?MC[k]:'#2a3542'}" opacity="${k===sel?1:.6}"/>`;});
+  el.innerHTML=g+'</svg>';
+}
+function costTable(){
+  const c=D.consumed,CPU={rule:'0.4 ms',gbm:'158 ms',cnn:'15 ms',gru:'56 ms'},REQ={rule:'0.4 KB',gbm:'30 KB',cnn:'747 KB',gru:'2.6 KB'};
+  let o=`<table class="tbl"><thead><tr><th>model</th><th>values read</th><th>CPU time</th><th>data sent</th></tr></thead><tbody>`;
+  Object.keys(MODELS).forEach(k=>{const n=Object.values(c[mk(k)]).reduce((a,b)=>a+b,0);
+    o+=`<tr style="${k===sel?'':'opacity:.65'}"><td><i class="dot" style="background:${MC[k]}"></i>${MODELS[k]}</td><td>${n.toLocaleString('en')}</td><td>${CPU[k]}</td><td>${REQ[k]}</td></tr>`;});
+  o+=`</tbody></table><div class="sub" style="margin-top:6px;font-size:11px">per prediction · testbed median, 1 case, 15 min${art?' · arterial versions not yet run in the testbed':''}</div>`;
+  document.getElementById('cost').innerHTML=o;
+}
+function renderPerf(){
+  const d=ds();
+  document.getElementById('sub').innerHTML=`validation · ${art?'arterial-line':'cuff-only'} · <b>${d.patients}</b> patients · moments <b>${d.n_points[H].toLocaleString('en')}</b> · events ${f0(d.prevalence[H])}`;
+  document.querySelectorAll('.mb').forEach(b=>{const k=b.dataset.k,m=d.models[mk(k)][H];b.setAttribute('aria-pressed',k===sel);const r=document.getElementById('rk-'+k);r.textContent=f2(m.auprc);r.className='rk';r.style.color=MC[k];});
+  document.getElementById('t-roc').textContent='AUROC [95% CI]';document.getElementById('t-pr').textContent='AUPRC [95% CI]';
+  curves('roc','roc');curves('pr','pr');calib();strata();alarmTable();costTable();
+}
+}
+</script>
+
+</body></html>
